@@ -165,3 +165,4 @@ export const CAPABILITY_MATRIX: ConnectorCapability[] = [
     statusDetails: 'Tự động kiểm tra và làm sạch lỗ hổng CSV Formula Injection.',
   },
 ];
+

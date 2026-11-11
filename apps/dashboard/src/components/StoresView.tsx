@@ -320,3 +320,4 @@ export function StoresView({ stores, onAddStore }: StoresViewProps) {
     </div>
   );
 }
+

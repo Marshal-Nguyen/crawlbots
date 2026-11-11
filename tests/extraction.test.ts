@@ -57,3 +57,4 @@ describe('Extraction and Detection Engines', () => {
     expect(normalized).toBe('https://carawayhome.com/products/cookware-set');
   });
 });
+

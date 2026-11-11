@@ -360,3 +360,4 @@ export function AdsView({ ads, onAddAd }: AdsViewProps) {
     </div>
   );
 }
+

@@ -341,3 +341,4 @@ export function ProductsView({
     </div>
   );
 }
+

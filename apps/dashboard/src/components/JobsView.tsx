@@ -251,3 +251,4 @@ export function JobsView({ jobs, onEnqueueJob }: JobsViewProps) {
     </div>
   );
 }
+

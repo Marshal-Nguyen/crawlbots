@@ -447,3 +447,4 @@ export const SEED_COLLECTION_JOBS = [
     updatedAt: '2026-11-11T09:15:10Z',
   },
 ];
+

@@ -99,3 +99,4 @@ export function detectShopify(html: string): ShopifyDetectionResult {
     };
   }
 }
+

@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3000",
+    "dev": "next dev -p 3333",
     "build": "next build",
-    "start": "next start -p 3000",
+    "start": "next start -p 3333",
     "lint": "next lint"
   },
   "dependencies": {
@@ -31,3 +31,4 @@
     "typescript": "^5.7.3"
   }
 }
+

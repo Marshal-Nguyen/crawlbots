@@ -125,3 +125,4 @@ if (require.main === module) {
 }
 
 export { processJob, startWorkerLoop };
+

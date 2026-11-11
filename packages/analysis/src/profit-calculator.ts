@@ -178,3 +178,4 @@ export function calculateThreeScenarios(baseInput: ProfitCalculatorInput) {
     optimistic: calculateUnitEconomics(optimistic),
   };
 }
+

@@ -107,3 +107,4 @@ describe('Unit Economics & Profit Calculator Engine', () => {
     expect(optimistic.preAdContribution).toBeGreaterThan(base.preAdContribution);
   });
 });
+

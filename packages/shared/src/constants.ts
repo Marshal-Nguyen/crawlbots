@@ -58,3 +58,4 @@ export const INDUSTRY_CHECKLISTS = {
 } as const;
 
 export type IndustryKey = keyof typeof INDUSTRY_CHECKLISTS;
+

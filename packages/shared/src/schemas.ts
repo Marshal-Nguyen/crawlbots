@@ -259,3 +259,4 @@ export const CollectionJobSchema = z.object({
   updatedAt: z.string().datetime().optional(),
 });
 export type CollectionJob = z.infer<typeof CollectionJobSchema>;
+

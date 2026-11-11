@@ -25,7 +25,7 @@ export default function App() {
     try {
       if (typeof chrome === 'undefined' || !chrome.tabs) {
         // Mock fallback for browser dev mode
-        const mockRes = await fetch('http://localhost:3000/api/extension/extract', {
+        const mockRes = await fetch('http://localhost:3333/api/extension/extract', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -64,7 +64,7 @@ export default function App() {
         return;
       }
 
-      const res = await fetch('http://localhost:3000/api/extension/extract', {
+      const res = await fetch('http://localhost:3333/api/extension/extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -85,7 +85,7 @@ export default function App() {
         setErrorMsg(res.error || 'Lỗi máy chủ trích xuất');
       }
     } catch (err: any) {
-      setErrorMsg(`Không thể kết nối máy chủ CRH (localhost:3000): ${err.message}`);
+      setErrorMsg(`Không thể kết nối máy chủ CRH (localhost:3333): ${err.message}`);
     } finally {
       setAnalyzing(false);
     }
@@ -95,7 +95,7 @@ export default function App() {
     if (!extractedData) return;
     setSaving(true);
     try {
-      const res = await fetch('http://localhost:3000/api/products', {
+      const res = await fetch('http://localhost:3333/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -256,3 +256,4 @@ export default function App() {
     </div>
   );
 }
+

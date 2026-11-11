@@ -31,3 +31,4 @@ export function generateGoogleTrendsUrl(keyword: string, country: string = 'US')
   });
   return `https://trends.google.com/trends/explore?${params.toString()}`;
 }
+

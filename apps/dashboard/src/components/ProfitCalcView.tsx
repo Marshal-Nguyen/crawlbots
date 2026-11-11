@@ -398,3 +398,4 @@ export function ProfitCalcView({ products, selectedProduct, onSelectProduct }: P
     </div>
   );
 }
+

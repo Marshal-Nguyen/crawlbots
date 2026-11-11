@@ -10,3 +10,4 @@ RUN pnpm approve-builds --all
 RUN pnpm install --frozen-lockfile
 
 CMD ["pnpm", "--filter", "@crh/worker", "start"]
+

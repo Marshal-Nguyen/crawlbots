@@ -254,3 +254,4 @@ export function CompareView({ products, ads }: CompareViewProps) {
     </div>
   );
 }
+

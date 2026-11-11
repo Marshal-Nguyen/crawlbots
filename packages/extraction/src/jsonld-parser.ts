@@ -134,3 +134,4 @@ export function parseJsonLd(html: string): Partial<ExtractedProductData> | null 
 
   return null;
 }
+

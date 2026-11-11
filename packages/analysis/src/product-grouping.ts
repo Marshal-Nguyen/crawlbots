@@ -69,3 +69,4 @@ export function computeProductSimilarity(
     status: 'suggested',
   };
 }
+

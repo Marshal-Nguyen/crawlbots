@@ -12,3 +12,4 @@ RUN pnpm --filter @crh/dashboard build
 
 EXPOSE 3000
 CMD ["pnpm", "--filter", "@crh/dashboard", "start"]
+

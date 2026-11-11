@@ -103,3 +103,4 @@ export function detectBotChallenge(statusCode: number, html: string = ''): BotCh
     suggestedAction: 'Tiến hành trích xuất dữ liệu bình thường.',
   };
 }
+

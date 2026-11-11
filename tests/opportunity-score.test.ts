@@ -56,3 +56,4 @@ describe('Opportunity Scoring Engine', () => {
     expect(result.breakdown.margin.score).toBe(0);
   });
 });
+

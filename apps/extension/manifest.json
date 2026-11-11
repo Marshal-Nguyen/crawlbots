@@ -13,6 +13,7 @@
     "storage"
   ],
   "host_permissions": [
+    "http://localhost:3333/*",
     "http://localhost:3000/*"
   ],
   "background": {
@@ -20,3 +21,4 @@
     "type": "module"
   }
 }
+

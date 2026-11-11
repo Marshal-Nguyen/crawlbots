@@ -52,7 +52,7 @@ pnpm -r run build
 ```bash
 pnpm dev
 ```
-Mở trình duyệt tại: **`http://localhost:3000`**
+Mở trình duyệt tại: **`http://localhost:3333`**
 
 ### Bước 3: Chạy Background Collection Worker
 Trong một terminal tab mới:
@@ -175,3 +175,4 @@ cat backup_2026-11-11.sql | docker exec -i crh-postgres psql -U crh_user -d comm
 ## 7. Báo cáo Giới hạn & Tuân thủ An toàn
 - Hệ thống tôn trọng triệt để điều khoản các nền tảng: **Không sử dụng stealth proxy hay tự động giải CAPTCHA**. Khi gặp trang thử thách, hệ thống đánh dấu trạng thái `blocked` rõ ràng và hướng dẫn nhân viên thao tác qua Chrome Extension.
 - Khi chưa cung cấp API key cho LLM (`GEMINI_API_KEY`), hệ thống tự động kích hoạt **Local Rule-based Heuristic Engine**, đảm bảo 100% tính năng hoạt động ổn định và trung thực, không bao giờ tạo số liệu phân tích giả lập.
+

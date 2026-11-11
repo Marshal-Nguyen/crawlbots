@@ -224,3 +224,4 @@ export const auditEvents = pgTable('audit_events', {
   afterState: jsonb('after_state'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
 });
+

@@ -73,3 +73,4 @@ export function Header({ workspaces, activeWorkspaceId, onSelectWorkspace }: Hea
     </header>
   );
 }
+
