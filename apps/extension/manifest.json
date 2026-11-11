@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Commerce Research Hub — Product & Ad Collector",
+  "version": "1.0.0",
+  "description": "Thu thập và trích xuất dữ liệu đối thủ, giá sản phẩm và ad creative trực tiếp vào Commerce Research Hub",
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "Commerce Research Hub"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:3000/*"
+  ],
+  "background": {
+    "service_worker": "src/background.ts",
+    "type": "module"
+  }
+}

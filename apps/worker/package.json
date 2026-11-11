@@ -1,0 +1,21 @@
+{
+  "name": "@crh/worker",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "scripts": {
+    "dev": "tsx watch ./src/index.ts",
+    "start": "tsx ./src/index.ts",
+    "build": "tsc --noEmit",
+    "test": "echo 'Worker test'"
+  },
+  "dependencies": {
+    "@crh/shared": "workspace:*",
+    "@crh/extraction": "workspace:*",
+    "@crh/db": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,12 @@
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@12.3.4 --activate
+WORKDIR /app
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY packages ./packages
+COPY apps/worker ./apps/worker
+
+RUN pnpm approve-builds --all
+RUN pnpm install --frozen-lockfile
+
+CMD ["pnpm", "--filter", "@crh/worker", "start"]
