@@ -1,5 +1,64 @@
 import * as cheerio from 'cheerio';
-import { ExtractedProductData, parseJsonLd } from './jsonld-parser';
+import {
+  ExtractedProductData,
+  parseJsonLd,
+  parseJsonLdOrganizationBrand,
+} from './jsonld-parser';
+import {
+  detectUnambiguousCurrency,
+  parseHydrationProduct,
+  parseLocalePrice,
+} from './hydration-parser';
+import { cleanInvisibleChars } from './sitemap';
+
+/**
+ * Strip boilerplate tags (script, style, nav, header, footer, aside) to extract clean main text,
+ * inspired by WaterCrawl's HtmlFilter (only_main_content).
+ */
+export function extractMainContentText(html: string, maxLength = 1500): string {
+  if (!html) return '';
+  const $ = cheerio.load(html);
+  $('script, style, noscript, template, svg, iframe, header, footer, nav, aside').remove();
+  const root = $('main, [role="main"], article, .product-description, .product_description, #product-description').first();
+  const target = root.length ? root : $('body');
+  target.find('br, p, div, li, h1, h2, h3, h4, h5, h6, tr, section').after(' ');
+  const raw = target.text() || '';
+  return cleanInvisibleChars(raw).slice(0, maxLength);
+}
+
+/**
+ * Parse formatted prices across US/UK ("1,299.00"), EU ("1.299,00", "12,99"),
+ * and zero-decimal dot-thousands markets ("299.000", "1.490.000đ").
+ */
+export function parsePriceText(raw: string): number {
+  return parseLocalePrice(raw);
+}
+
+const DOM_PRICE_PATTERNS = [
+  // Prefix currency symbol/code: £49.99, €19,99, $39.00, USD 49.99, US$ 29.50, ₩39,000, ₹1,499, ฿590, Rp 150.000, RM 89.90
+  /(US\$|AU\$|A\$|CA\$|C\$|SG\$|S\$|HK\$|NT\$|NZ\$|USD|EUR|GBP|AUD|CAD|NZD|SGD|VND|VNĐ|JPY|KRW|THB|MYR|IDR|PHP|INR|CHF|Rp\.?|RM|[$€£¥₩₹฿₫])\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)/i,
+  // Suffix currency symbol/code: 299.000đ, 49.000 ₫, 299,000 VND, 49,99 €, 129.00 USD
+  /([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)\s*(₫|VNĐ|VND|đ(?![a-zA-ZÀ-ỹ])|€|£|₩|₹|฿|USD|EUR|GBP|AUD|CAD|NZD|SGD|JPY|KRW|THB|MYR|IDR|PHP|INR|CHF)/i,
+];
+
+function extractDomPriceFromText(text: string): { amount: number; currency?: string } | null {
+  const cleaned = cleanInvisibleChars(text);
+  if (!cleaned || cleaned.length > 120) return null;
+
+  for (let i = 0; i < DOM_PRICE_PATTERNS.length; i++) {
+    const match = cleaned.match(DOM_PRICE_PATTERNS[i]!);
+    if (!match) continue;
+    const rawNum = i === 0 ? match[2] : match[1];
+    const rawToken = i === 0 ? match[1] : match[2];
+    if (!rawNum) continue;
+    const amount = parseLocalePrice(rawNum);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    // Detect strictly unambiguous currency only (bare "$" and "¥" stay undefined so CRH never guesses USD vs AUD/CAD)
+    const currency = detectUnambiguousCurrency(rawToken) ?? detectUnambiguousCurrency(match[0]);
+    return { amount, currency };
+  }
+  return null;
+}
 
 export function parseMetaAndOpenGraph(html: string): Partial<ExtractedProductData> {
   if (!html) return {};
@@ -16,43 +75,116 @@ export function parseMetaAndOpenGraph(html: string): Partial<ExtractedProductDat
     return undefined;
   };
 
-  const title =
+  const rawTitle =
     getMeta(['og:title', 'twitter:title']) ||
     $('h1').first().text().trim() ||
     $('title').text().trim();
+  const title = rawTitle ? cleanInvisibleChars(rawTitle) : undefined;
 
-  const description =
+  const rawDescription =
     getMeta(['og:description', 'twitter:description', 'description']) ||
-    $('meta[name="description"]').attr('content');
+    $('meta[name="description"]').attr('content') ||
+    extractMainContentText(html, 500) ||
+    undefined;
+  const description = rawDescription ? cleanInvisibleChars(rawDescription) : undefined;
 
   const imageUrl =
     getMeta(['og:image:secure_url', 'og:image', 'twitter:image']) ||
-    $('img[class*="product"]').first().attr('src');
+    $('[itemprop="image"]').first().attr('content') ||
+    $('[itemprop="image"]').first().attr('src') ||
+    $('img[class*="product"], #product_gallery img, .product img, .product_main img').first().attr('src');
 
   const canonicalUrl =
     $('link[rel="canonical"]').attr('href') ||
     getMeta(['og:url']);
 
-  const brand =
-    getMeta(['og:site_name', 'product:brand']) ||
+  const rawBrand =
+    getMeta(['product:brand', 'og:site_name']) ||
     $('meta[property="og:site_name"]').attr('content');
+  const cleanedSiteName = rawBrand ? cleanInvisibleChars(rawBrand) : undefined;
+  // Some storefronts (e.g. custom Vietnamese SSR apps) mistakenly copy og:title into og:site_name
+  const brand =
+    cleanedSiteName && title && cleanedSiteName.toLowerCase() === title.toLowerCase()
+      ? undefined
+      : cleanedSiteName;
 
   // Price meta tags
-  const rawAmount = getMeta(['product:price:amount', 'og:price:amount']);
-  const currency = getMeta(['product:price:currency', 'og:price:currency']) || 'USD';
+  const rawAmount = getMeta(['product:price:amount', 'og:price:amount', 'product:sale_price:amount']);
+  const rawOriginalAmount = getMeta(['product:original_price:amount', 'og:price:standard_amount']);
+  const currency = detectUnambiguousCurrency(
+    getMeta(['product:price:currency', 'og:price:currency', 'product:sale_price:currency'])
+  );
 
   let salePrice: number | null = null;
+  let originalPrice: number | null = null;
+
   if (rawAmount) {
-    const parsed = parseFloat(rawAmount.replace(/[^0-9.]/g, ''));
-    if (!isNaN(parsed)) salePrice = parsed;
+    const parsed = parsePriceText(rawAmount);
+    if (!Number.isNaN(parsed) && parsed > 0) salePrice = parsed;
+  }
+  if (rawOriginalAmount) {
+    const parsedOrig = parsePriceText(rawOriginalAmount);
+    if (!Number.isNaN(parsedOrig) && parsedOrig > 0 && salePrice !== null && parsedOrig > salePrice) {
+      originalPrice = parsedOrig;
+    }
   }
 
-  // Heuristic DOM price search if meta price not found
+  let detectedCurrency = currency;
+
+  // schema.org microdata: <span itemprop="price" content="12.00"> + itemprop="priceCurrency"
   if (salePrice === null) {
-    const priceText = $('[class*="price"], [id*="price"]').first().text().trim();
-    const match = priceText.match(/[$€£¥]\s*([0-9]+(?:\.[0-9]{2})?)/);
-    if (match && match[1]) {
-      salePrice = parseFloat(match[1]);
+    const el = $('[itemprop="price"]').first();
+    const raw = el.attr('content') || el.text();
+    const parsed = raw ? parsePriceText(raw) : NaN;
+    if (!Number.isNaN(parsed) && parsed > 0) salePrice = parsed;
+    const cur = $('[itemprop="priceCurrency"]').first();
+    const microCurr = detectUnambiguousCurrency(cur.attr('content') || cur.text().trim());
+    detectedCurrency = detectedCurrency || microCurr;
+  }
+
+  // Heuristic DOM price search across main product container (supports prefix & suffix currencies + compare-at prices)
+  if (salePrice === null) {
+    const scope = $('main, [role="main"], article, .product, .product-detail, #product').first();
+    const container = scope.length ? scope : $('body');
+    const candidates = container
+      .find('[class*="price"], [id*="price"], [data-price], [data-product-price]')
+      .slice(0, 30)
+      .get();
+
+    const activePrices: Array<{ amount: number; currency?: string }> = [];
+    const strikePrices: Array<{ amount: number; currency?: string }> = [];
+
+    for (const el of candidates) {
+      const $el = $(el);
+      // Skip header/nav/footer/related-product cards
+      if ($el.closest('header, nav, footer, aside, [class*="related"], [class*="recommend"]').length > 0) {
+        continue;
+      }
+      const dataPrice = $el.attr('data-price') || $el.attr('data-product-price');
+      const rawText = $el.text().trim();
+      const hit = extractDomPriceFromText(rawText) ||
+        (dataPrice ? extractDomPriceFromText(`${dataPrice} ${detectedCurrency || ''}`) : null);
+      if (!hit) continue;
+
+      const cls = `${$el.attr('class') || ''} ${$el.parent().attr('class') || ''}`;
+      const isStrike =
+        $el.is('del, s') ||
+        $el.closest('del, s').length > 0 ||
+        /line-through|compare|original|old[-_]?price|strike|regular[-_]?price|was[-_]?price/i.test(cls);
+
+      if (isStrike) strikePrices.push(hit);
+      else activePrices.push(hit);
+    }
+
+    const chosen = activePrices[0] ?? strikePrices[0];
+    if (chosen) {
+      salePrice = chosen.amount;
+      if (!detectedCurrency && chosen.currency) detectedCurrency = chosen.currency;
+      const compare = strikePrices.find((p) => p.amount > chosen.amount);
+      if (compare) {
+        originalPrice = compare.amount;
+        if (!detectedCurrency && compare.currency) detectedCurrency = compare.currency;
+      }
     }
   }
 
@@ -62,29 +194,69 @@ export function parseMetaAndOpenGraph(html: string): Partial<ExtractedProductDat
     brand,
     canonicalUrl,
     imageUrl,
-    currency,
+    currency: detectedCurrency,
     salePrice,
+    originalPrice,
     sourceType: 'opengraph',
   };
 }
 
 export function extractUnifiedProduct(html: string, pageUrl?: string): ExtractedProductData {
   const jsonLdData = parseJsonLd(html);
+  const hydrationData =
+    !jsonLdData || jsonLdData.salePrice == null || !jsonLdData.currency || (jsonLdData.variants?.length ?? 0) === 0
+      ? parseHydrationProduct(html)
+      : null;
   const metaData = parseMetaAndOpenGraph(html);
+  const orgBrand = parseJsonLdOrganizationBrand(html);
 
-  const title = jsonLdData?.title || metaData.title || 'Sản phẩm không có tiêu đề';
-  const description = jsonLdData?.description || metaData.description || '';
-  const brand = jsonLdData?.brand || metaData.brand || '';
+  const title =
+    jsonLdData?.title ||
+    hydrationData?.title ||
+    metaData.title ||
+    'Sản phẩm không có tiêu đề';
+  const description =
+    jsonLdData?.description ||
+    hydrationData?.description ||
+    metaData.description ||
+    '';
+  const brand =
+    jsonLdData?.brand ||
+    hydrationData?.brand ||
+    metaData.brand ||
+    orgBrand ||
+    '';
+  const category =
+    jsonLdData?.category ||
+    hydrationData?.category ||
+    undefined;
   const canonicalUrl = metaData.canonicalUrl || pageUrl || '';
-  const imageUrl = jsonLdData?.imageUrl || metaData.imageUrl || '';
-  const additionalImages = jsonLdData?.additionalImages || [];
-  const currency = jsonLdData?.currency || metaData.currency || 'USD';
-  const salePrice = jsonLdData?.salePrice ?? metaData.salePrice ?? null;
-  const originalPrice = jsonLdData?.originalPrice ?? null;
-  const reviewCount = jsonLdData?.reviewCount || 0;
-  const reviewRating = jsonLdData?.reviewRating || 0;
-  const variants = jsonLdData?.variants || [];
-  const sourceType = jsonLdData ? 'jsonld' : 'opengraph';
+  const imageUrl =
+    jsonLdData?.imageUrl ||
+    hydrationData?.imageUrl ||
+    metaData.imageUrl ||
+    '';
+  const additionalImages =
+    (jsonLdData?.additionalImages?.length ? jsonLdData.additionalImages : hydrationData?.additionalImages) || [];
+  const currency =
+    jsonLdData?.currency ||
+    hydrationData?.currency ||
+    metaData.currency;
+  const salePrice =
+    jsonLdData?.salePrice ??
+    hydrationData?.salePrice ??
+    metaData.salePrice ??
+    null;
+  const originalPrice =
+    jsonLdData?.originalPrice ??
+    hydrationData?.originalPrice ??
+    metaData.originalPrice ??
+    null;
+  const reviewCount = jsonLdData?.reviewCount || hydrationData?.reviewCount || 0;
+  const reviewRating = jsonLdData?.reviewRating || hydrationData?.reviewRating || 0;
+  const variants =
+    (jsonLdData?.variants?.length ? jsonLdData.variants : hydrationData?.variants) || [];
+  const sourceType = jsonLdData ? 'jsonld' : hydrationData ? 'jsonld' : 'opengraph';
 
   // Compute completeness score (0-100)
   let score = 0;
@@ -99,6 +271,7 @@ export function extractUnifiedProduct(html: string, pageUrl?: string): Extracted
   return {
     title,
     description,
+    category,
     brand,
     canonicalUrl,
     imageUrl,

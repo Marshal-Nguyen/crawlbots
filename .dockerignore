@@ -1,0 +1,14 @@
+.git
+node_modules
+**/node_modules
+**/.next*
+**/dist
+**/*.tsbuildinfo
+.crh
+.test-artifacts
+.playwright-mcp
+.env*
+!.env.example
+tests
+docs
+*.log

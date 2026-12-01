@@ -1,8 +1,9 @@
+import { withApi, preflight } from '../../../lib/auth';
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { StoreSchema } from '@crh/shared';
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const workspaceId = searchParams.get('workspaceId') || undefined;
@@ -13,7 +14,7 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   try {
     const body = await req.json();
     const parsed = StoreSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse(body);
@@ -27,3 +28,9 @@ export async function POST(req: Request) {
   }
 }
 
+
+export const GET = withApi(GETHandler, { workspace: true });
+
+export const POST = withApi(POSTHandler, { workspace: true });
+
+export const OPTIONS = preflight;

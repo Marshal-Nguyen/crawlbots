@@ -4,7 +4,7 @@ import { ProfitCalculatorInput } from '@crh/shared';
 
 describe('Unit Economics & Profit Calculator Engine', () => {
   it('calculates net revenue, pre-ad contribution, break-even CPA and ROAS accurately', () => {
-    const input: ProfitCalculatorInput = {
+    const input: ProfitCalculatorInput = <ProfitCalculatorInput>{
       scenarioName: 'base',
       market: 'US',
       currency: 'USD',
@@ -47,7 +47,7 @@ describe('Unit Economics & Profit Calculator Engine', () => {
   });
 
   it('detects unfeasible scenarios when variable costs exceed net revenue', () => {
-    const input: ProfitCalculatorInput = {
+    const input: ProfitCalculatorInput = <ProfitCalculatorInput>{
       scenarioName: 'base',
       market: 'US',
       currency: 'USD',
@@ -80,7 +80,7 @@ describe('Unit Economics & Profit Calculator Engine', () => {
   });
 
   it('generates 3 scenarios with expected risk gradations', () => {
-    const input: ProfitCalculatorInput = {
+    const input: ProfitCalculatorInput = <ProfitCalculatorInput>{
       scenarioName: 'base',
       market: 'US',
       currency: 'USD',

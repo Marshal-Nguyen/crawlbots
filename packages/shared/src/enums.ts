@@ -5,6 +5,24 @@ export const UserRole = {
 } as const;
 export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 
+export const DataMode = {
+  DEMO: 'demo',
+  USER_ENTERED: 'user_entered',
+  OBSERVED: 'observed',
+  ESTIMATED: 'estimated',
+  AI_INFERRED: 'ai_inferred',
+  COMPANY_ACCOUNT: 'company_account',
+} as const;
+export type DataMode = (typeof DataMode)[keyof typeof DataMode];
+
+export const EvidenceStatus = {
+  UNVERIFIED: 'unverified',
+  NEEDS_REVIEW: 'needs_review',
+  VERIFIED: 'verified',
+  DISPUTED: 'disputed',
+} as const;
+export type EvidenceStatus = (typeof EvidenceStatus)[keyof typeof EvidenceStatus];
+
 export const ObservationStatus = {
   OBSERVED_ACTIVE: 'observed_active',
   OBSERVED_INACTIVE: 'observed_inactive',
@@ -68,6 +86,7 @@ export const ConnectorStatus = {
   CONFIGURED: 'configured',
   REQUIRES_CONFIGURATION: 'requires_configuration',
   PENDING_APPROVAL: 'pending_approval',
+  MANUAL_ONLY: 'manual_only',
   UNSUPPORTED: 'unsupported',
 } as const;
 export type ConnectorStatus = (typeof ConnectorStatus)[keyof typeof ConnectorStatus];
@@ -79,3 +98,19 @@ export const ReviewStatus = {
 } as const;
 export type ReviewStatus = (typeof ReviewStatus)[keyof typeof ReviewStatus];
 
+export const RankSignalType = {
+  WINNING: 'winning',
+  EARLY_TREND: 'early_trend',
+  EVERGREEN: 'evergreen',
+  WATCHLIST: 'watchlist',
+  UNTRACKED: 'untracked',
+} as const;
+export type RankSignalType = (typeof RankSignalType)[keyof typeof RankSignalType];
+
+export const RankScope = {
+  SHOP: 'shop',
+  NICHE: 'niche',
+  CATEGORY: 'category',
+  PLATFORM: 'platform',
+} as const;
+export type RankScope = (typeof RankScope)[keyof typeof RankScope];

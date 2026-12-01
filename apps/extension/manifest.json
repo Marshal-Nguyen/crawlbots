@@ -12,13 +12,22 @@
     "scripting",
     "storage"
   ],
-  "host_permissions": [
-    "http://localhost:3333/*",
-    "http://localhost:3000/*"
-  ],
+  "host_permissions": [],
   "background": {
-    "service_worker": "src/background.ts",
+    "service_worker": "assets/background.js",
     "type": "module"
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+Y"
+      },
+      "description": "Mở Commerce Research Hub"
+    }
   }
 }
-

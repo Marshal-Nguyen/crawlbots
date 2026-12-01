@@ -1,81 +1,366 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Ad, AdPlatform, CreativeFormat, ObservationStatus } from '@crh/shared';
+import React, { useMemo, useState } from 'react';
+import {
+  Ad,
+  Product,
+  Store,
+  AdPlatform,
+  CreativeFormat,
+  ObservationStatus,
+  EvidenceStatus,
+  SUPPORTED_MARKETS,
+  OBSERVATION_STATUS_LABELS,
+  EVIDENCE_STATUS_LABELS,
+  getMarketDisplay,
+  apiErrorMessage,
+} from '@crh/shared';
+import {
+  generateGoogleTransparencyUrl,
+  generateGoogleTrendsUrl,
+  generateMetaAdLibraryUrl,
+  generateTikTokCreativeCenterUrl,
+} from '@crh/connectors';
+import { ModalDialog } from './ui/Drawer';
+import { ProductCombobox } from './ui/ProductCombobox';
+import { GoogleAdvertiserIntelPanel } from './GoogleAdvertiserIntelPanel';
 import {
   Megaphone,
   ExternalLink,
   Plus,
-  Play,
-  Image as ImageIcon,
-  CheckCircle2,
-  Clock,
-  Sparkles,
   Search,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+  Radar,
+  Flame,
+  FlaskConical,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  TrendingUp,
 } from 'lucide-react';
 
 interface AdsViewProps {
+  workspaceId: string;
   ads: Ad[];
-  onAddAd: (ad: any) => Promise<void>;
+  products: Product[];
+  stores?: Store[];
+  defaultMarket?: string;
+  onAddAd: (ad: any) => Promise<Ad | void>;
+  onUpdateAd: (id: string, updates: any) => Promise<void>;
+  onDeleteAd?: (id: string) => Promise<void>;
+  onAdsRefreshed?: (ads: Ad[]) => void;
+  onLaunchExperimentFromAd?: (ad: Ad) => void;
+  initialAdvertiserIntel?: { query: string; country?: string; nonce: number } | null;
+  onQuickAddSisterStore?: (domain: string, country: string) => Promise<void>;
 }
 
-export function AdsView({ ads, onAddAd }: AdsViewProps) {
+function getActiveDays(ad: Ad): number | null {
+  if (typeof ad.activeDays === 'number' && Number.isFinite(ad.activeDays)) return ad.activeDays;
+  const ref = ad.sourceReportedStartAt || ad.firstSeenAt;
+  if (!ref) return null;
+  const start = Date.parse(ref);
+  if (!Number.isFinite(start)) return null;
+  return Math.max(0, Math.floor((Date.now() - start) / 86400000));
+}
+
+export function AdsView({
+  workspaceId,
+  ads,
+  products,
+  stores = [],
+  defaultMarket = 'VN',
+  onAddAd,
+  onUpdateAd,
+  onDeleteAd,
+  onAdsRefreshed,
+  onLaunchExperimentFromAd,
+  initialAdvertiserIntel,
+  onQuickAddSisterStore,
+}: AdsViewProps) {
+  // Filters
   const [platformFilter, setPlatformFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [evidenceFilter, setEvidenceFilter] = useState('ALL');
+  const [onlyWinning, setOnlyWinning] = useState(false);
   const [search, setSearch] = useState('');
+
+  // Auto-Discovery State
+  const [discoverQuery, setDiscoverQuery] = useState(stores[0]?.name || '');
+  const [discoverPlatform, setDiscoverPlatform] = useState<'meta' | 'google'>('meta');
+  const [discoverCountry, setDiscoverCountry] = useState(stores[0]?.targetMarkets?.[0] || defaultMarket);
+  const [discoverStoreId, setDiscoverStoreId] = useState(stores[0]?.id || '');
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverBanner, setDiscoverBanner] = useState<{
+    tone: 'ok' | 'warn' | 'err';
+    text: string;
+    fallbackUrl?: string;
+  } | null>(null);
+
+  // Per-card AI teardown state
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [expandedAiId, setExpandedAiId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Add Ad Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [autoFilling, setAutoFilling] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    advertiserName: '',
+    advertiserName: stores[0]?.name || '',
     platform: AdPlatform.META,
     format: CreativeFormat.VIDEO,
     headline: '',
+    productId: '',
+    storeId: stores[0]?.id || '',
+    country: defaultMarket,
+    sourceUrl: '',
+    landingUrl: '',
     adCopy: '',
     hookText: '',
     problemStated: '',
     benefitClaimed: '',
     proofMechanism: '',
+    offerPresented: '',
+    assumedAudience: '',
+    researcherNotes: '',
     cta: 'Shop Now',
-    landingUrl: '',
-    sourceUrl: '',
-    country: 'US',
+    status: ObservationStatus.UNKNOWN,
+    evidenceStatus: EvidenceStatus.UNVERIFIED,
+    evidenceUrl: '',
+    recordedBy: 'Researcher',
+    allowDuplicate: false,
   });
-  const [submitting, setSubmitting] = useState(false);
 
-  const filtered = ads.filter((ad) => {
-    const matchPlatform = platformFilter === 'ALL' || ad.platform === platformFilter;
-    const matchSearch =
-      ad.advertiserName.toLowerCase().includes(search.toLowerCase()) ||
-      (ad.headline && ad.headline.toLowerCase().includes(search.toLowerCase())) ||
-      (ad.hookText && ad.hookText.toLowerCase().includes(search.toLowerCase()));
-    return matchPlatform && matchSearch;
+  // Verification Modal
+  const [verifyingAd, setVerifyingAd] = useState<Ad | null>(null);
+  const [verifyForm, setVerifyForm] = useState<{
+    evidenceStatus: EvidenceStatus;
+    evidenceUrl: string;
+    verificationNote: string;
+    verifiedBy: string;
+  }>({
+    evidenceStatus: EvidenceStatus.VERIFIED,
+    evidenceUrl: '',
+    verificationNote: '',
+    verifiedBy: '',
   });
+
+  const stats = useMemo(() => {
+    let active = 0;
+    let winning = 0;
+    let verified = 0;
+    let analyzed = 0;
+    for (const ad of ads) {
+      if (ad.status === ObservationStatus.OBSERVED_ACTIVE) active++;
+      const days = getActiveDays(ad);
+      if (days != null && days >= 14) winning++;
+      if (ad.evidenceStatus === EvidenceStatus.VERIFIED) verified++;
+      if (ad.aiAnalysis?.counterAngles?.length) analyzed++;
+    }
+    return { total: ads.length, active, winning, verified, analyzed };
+  }, [ads]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ads.filter((ad) => {
+      if (platformFilter !== 'ALL' && ad.platform !== platformFilter) return false;
+      if (statusFilter !== 'ALL' && ad.status !== statusFilter) return false;
+      if (evidenceFilter !== 'ALL' && ad.evidenceStatus !== evidenceFilter) return false;
+      if (onlyWinning) {
+        const d = getActiveDays(ad);
+        if (d == null || d < 14) return false;
+      }
+      if (q) {
+        const hay = `${ad.advertiserName} ${ad.headline || ''} ${ad.hookText || ''} ${ad.adCopy || ''} ${ad.aiAnalysis?.angle || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [ads, platformFilter, statusFilter, evidenceFilter, onlyWinning, search]);
+
+  const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+
+  const handleDiscoverAds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!discoverQuery.trim()) return;
+    setDiscovering(true);
+    setDiscoverBanner(null);
+    try {
+      const res = await fetch('/api/ads/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          query: discoverQuery.trim(),
+          platform: discoverPlatform,
+          country: discoverCountry,
+          storeId: discoverStoreId || undefined,
+          limit: 12,
+        }),
+      }).then((r) => r.json());
+
+      if (!res.success) {
+        setDiscoverBanner({ tone: 'err', text: apiErrorMessage(res.error) });
+        return;
+      }
+
+      const d = res.data;
+      if (d.ads?.length && onAdsRefreshed) {
+        const listRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(workspaceId)}`).then((r) => r.json());
+        if (listRes.success) onAdsRefreshed(listRes.data);
+      }
+      setDiscoverBanner({
+        tone: d.discovered > 0 ? 'ok' : 'warn',
+        text: `${d.message}${d.discovered > 0 ? ` (Mới: ${d.created}, Cập nhật: ${d.updated})` : ''}`,
+        fallbackUrl: d.fallbackUrl,
+      });
+    } catch (err) {
+      setDiscoverBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi khi quét thư viện quảng cáo.',
+      });
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleAiTeardownCard = async (ad: Ad) => {
+    setAnalyzingId(ad.id);
+    try {
+      const res = await fetch('/api/ai/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'ad_teardown',
+          workspaceId,
+          adId: ad.id,
+          save: true,
+        }),
+      }).then((r) => r.json());
+
+      if (res.success && res.data?.ad) {
+        await onUpdateAd(ad.id, {
+          hookText: res.data.ad.hookText,
+          problemStated: res.data.ad.problemStated,
+          benefitClaimed: res.data.ad.benefitClaimed,
+          proofMechanism: res.data.ad.proofMechanism,
+          offerPresented: res.data.ad.offerPresented,
+          assumedAudience: res.data.ad.assumedAudience,
+          aiAnalysis: res.data.ad.aiAnalysis,
+        });
+        setExpandedAiId(ad.id);
+      }
+    } finally {
+      setAnalyzingId(null);
+    }
+  };
+
+  const handleAiAutoFillForm = async () => {
+    if (!formData.adCopy.trim() && !formData.hookText.trim() && !formData.headline.trim()) return;
+    setAutoFilling(true);
+    try {
+      const res = await fetch('/api/ai/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'ad_teardown',
+          workspaceId,
+          save: false,
+          advertiserName: formData.advertiserName,
+          headline: formData.headline,
+          adCopy: formData.adCopy,
+          hookText: formData.hookText,
+          cta: formData.cta,
+          platform: formData.platform,
+          productId: formData.productId || undefined,
+        }),
+      }).then((r) => r.json());
+      if (res.success && res.data) {
+        setShowAdvanced(true);
+        setFormData((prev) => ({
+          ...prev,
+          hookText: prev.hookText || res.data.hookText || '',
+          problemStated: res.data.problemStated || prev.problemStated,
+          benefitClaimed: res.data.benefitClaimed || prev.benefitClaimed,
+          proofMechanism: res.data.proofMechanism || prev.proofMechanism,
+          offerPresented: res.data.offerPresented || prev.offerPresented,
+          assumedAudience: res.data.assumedAudience || prev.assumedAudience,
+        }));
+      }
+    } finally {
+      setAutoFilling(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.advertiserName || !formData.sourceUrl) return;
+    setFormError(null);
+    if (formData.sourceUrl) {
+      try {
+        new URL(formData.sourceUrl);
+      } catch {
+        setFormError('URL Thư viện Quảng cáo (Source URL) không đúng định dạng HTTP/HTTPS.');
+        return;
+      }
+    }
+    if (formData.landingUrl) {
+      try {
+        new URL(formData.landingUrl);
+      } catch {
+        setFormError('URL Trang đích (Landing URL) không đúng định dạng HTTP/HTTPS.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       await onAddAd({
         ...formData,
-        status: ObservationStatus.OBSERVED_ACTIVE,
-        firstSeenAt: new Date().toISOString(),
-        lastSeenAt: new Date().toISOString(),
+        productId: formData.productId || undefined,
+        storeId: formData.storeId || undefined,
+        dataMode: 'user_entered',
+        isDemo: false,
       });
       setIsModalOpen(false);
-      setFormData({
-        advertiserName: '',
-        platform: AdPlatform.META,
-        format: CreativeFormat.VIDEO,
+      setFormData((prev) => ({
+        ...prev,
         headline: '',
+        sourceUrl: '',
+        landingUrl: '',
         adCopy: '',
         hookText: '',
         problemStated: '',
         benefitClaimed: '',
         proofMechanism: '',
-        cta: 'Shop Now',
-        landingUrl: '',
-        sourceUrl: '',
-        country: 'US',
+        offerPresented: '',
+        assumedAudience: '',
+        researcherNotes: '',
+      }));
+    } catch (err: any) {
+      setFormError(err.message || 'Lỗi khi lưu ad creative.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpdateEvidence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyingAd) return;
+    setSubmitting(true);
+    try {
+      await onUpdateAd(verifyingAd.id, {
+        evidenceStatus: verifyForm.evidenceStatus,
+        evidenceUrl: verifyForm.evidenceUrl || undefined,
+        verificationNote: verifyForm.verificationNote || null,
+        verifiedBy: verifyForm.verifiedBy,
       });
+      setVerifyingAd(null);
     } finally {
       setSubmitting(false);
     }
@@ -84,280 +369,909 @@ export function AdsView({ ads, onAddAd }: AdsViewProps) {
   const getPlatformBadge = (platform: string) => {
     switch (platform) {
       case AdPlatform.META:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">META ADS</span>;
+        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80">META ADS</span>;
       case AdPlatform.TIKTOK:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-900 text-white">TIKTOK TOP ADS</span>;
+        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-obsidian-900 text-white">TIKTOK ADS</span>;
       case AdPlatform.GOOGLE:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">GOOGLE TRANSPARENCY</span>;
+        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">GOOGLE ADS</span>;
       default:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-800">{platform.toUpperCase()}</span>;
+        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">{platform.toUpperCase()}</span>;
     }
   };
 
+  const getStatusBadge = (status: string) => {
+    const label = OBSERVATION_STATUS_LABELS[status] || status;
+    if (status === ObservationStatus.OBSERVED_ACTIVE) {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">● {label}</span>;
+    }
+    if (status === ObservationStatus.OBSERVED_INACTIVE || status === ObservationStatus.NOT_SEEN) {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600">○ {label}</span>;
+    }
+    return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">? {label}</span>;
+  };
+
+  const getEvidenceBadge = (status: string) => {
+    const label = EVIDENCE_STATUS_LABELS[status] || status;
+    if (status === EvidenceStatus.VERIFIED) {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80">✓ {label}</span>;
+    }
+    if (status === EvidenceStatus.DISPUTED) {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80">✗ {label}</span>;
+    }
+    return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600">{label}</span>;
+  };
+
+  const activeQuery = discoverQuery.trim() || stores[0]?.name || 'fashion';
+
   return (
     <div className="space-y-6">
-      {/* Header Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">
-            Ad Intelligence & Phân tích Creative (Hook / Proof / Offer)
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Lưu giữ góc tiếp cận quảng cáo đối thủ có nguồn dẫn chứng; phân loại hook 3s đầu và cơ chế chứng minh
-          </p>
+      {/* Obsidian Ad Intelligence Discovery Center */}
+      <section className="crh-obsidian-banner p-6 space-y-4">
+        <img
+          src="/images/cockpit-banner-bg.jpg"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-80 select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070b14] via-[#070b14]/90 to-[#070b14]/45"
+        />
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-[10px] font-mono font-bold text-teal-300 uppercase tracking-wider">
+              <Radar className="w-3 h-3" aria-hidden />
+              Ad Intelligence &amp; Creative Teardown
+            </div>
+            <h2 className="mt-2 text-lg sm:text-xl font-extrabold tracking-tight text-white">
+              Quét quảng cáo đối thủ &amp; Bóc tách góc đánh Winning Ads
+            </h2>
+            <p className="text-xs text-slate-300/90 mt-1 max-w-2xl leading-relaxed">
+              Tự động thu thập mẫu quảng cáo công khai từ Meta Ad Library / Google Ads Transparency, chấm điểm Hook 3 giây đầu và chuyển thẳng thành chiến dịch thử nghiệm đối trọng.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="crh-btn-primary px-4 py-2.5 text-xs shrink-0 self-start lg:self-auto"
+          >
+            <Plus className="w-4 h-4" /> Ghi nhận Ad thủ công
+          </button>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Tìm hook, copy, thương hiệu..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-            />
+        {/* Store quick-select chips */}
+        {stores.length > 0 && (
+          <div className="relative z-10 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-400 font-medium mr-1">Chọn nhanh Store:</span>
+            {stores.slice(0, 8).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  setDiscoverQuery(s.name);
+                  setDiscoverStoreId(s.id);
+                  if (s.targetMarkets?.[0]) setDiscoverCountry(s.targetMarkets[0]);
+                }}
+                className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                  discoverStoreId === s.id
+                    ? 'bg-teal-500/25 border-teal-400/50 text-teal-200'
+                    : 'bg-white/[0.06] border-white/10 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {s.name} ({s.domain})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Auto-Discover Form */}
+        <form
+          onSubmit={handleDiscoverAds}
+          className="relative z-10 flex flex-col md:flex-row items-stretch md:items-center gap-2 p-2 rounded-2xl bg-white/[0.06] border border-white/15 backdrop-blur-sm"
+        >
+          <div className="flex rounded-xl bg-obsidian-950/70 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDiscoverPlatform('meta')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                discoverPlatform === 'meta' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Meta Ad Library
+            </button>
+            <button
+              type="button"
+              onClick={() => setDiscoverPlatform('google')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                discoverPlatform === 'google' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Google Ads
+            </button>
           </div>
 
+          <input
+            type="text"
+            aria-label="Từ khóa thương hiệu hoặc domain cần quét ads"
+            value={discoverQuery}
+            onChange={(e) => {
+              setDiscoverQuery(e.target.value);
+              setDiscoverStoreId('');
+            }}
+            placeholder="Nhập tên thương hiệu, domain hoặc sản phẩm (vd: YODY, yody.vn, áo polo)..."
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-transparent text-xs text-white placeholder:text-slate-400 focus:outline-none font-mono"
+          />
+
           <select
-            aria-label="Lọc theo nền tảng quảng cáo"
-            value={platformFilter}
-            onChange={(e) => setPlatformFilter(e.target.value)}
-            className="text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white focus:outline-none"
+            aria-label="Quốc gia quét ads"
+            value={discoverCountry}
+            onChange={(e) => setDiscoverCountry(e.target.value)}
+            className="px-2.5 py-2 rounded-xl bg-obsidian-900/90 border border-white/15 text-xs font-semibold text-slate-100 focus:outline-none"
           >
-            <option value="ALL">Tất cả nền tảng</option>
-            <option value={AdPlatform.META}>Meta Ads</option>
-            <option value={AdPlatform.TIKTOK}>TikTok Ads</option>
-            <option value={AdPlatform.GOOGLE}>Google Ads</option>
+            {SUPPORTED_MARKETS.map((m) => (
+              <option key={m.code} value={m.code} className="bg-slate-900 text-white">
+                {m.flag} {m.code}
+              </option>
+            ))}
           </select>
 
           <button
-            onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold shadow-sm transition"
+            type="submit"
+            disabled={discovering || !discoverQuery.trim()}
+            className="crh-btn-primary px-4 py-2 text-xs shrink-0"
           >
-            <Plus className="w-4 h-4" /> Ghi nhận Ad Mới
+            {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
+            {discovering ? 'Đang quét...' : 'Quét Ads tự động'}
           </button>
-        </div>
-      </div>
+        </form>
 
-      {/* Ads Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filtered.map((ad) => (
-          <div
-            key={ad.id}
-            className="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col justify-between hover:shadow-md transition"
+        {/* Direct External Research Links */}
+        <div className="relative z-10 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="text-slate-400">Mở nhanh trang gốc ({discoverCountry}):</span>
+          <a
+            href={generateMetaAdLibraryUrl(activeQuery, discoverCountry)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/25 text-blue-200 font-semibold transition"
           >
-            <div>
-              {/* Header */}
-              <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {getPlatformBadge(ad.platform)}
-                  <span className="text-xs font-bold text-slate-900">{ad.advertiserName}</span>
-                </div>
-                <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  {ad.status === 'observed_active' ? '● Đang chạy' : '○ Không thấy'}
-                </span>
-              </div>
+            Meta Ad Library <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
+            href={generateTikTokCreativeCenterUrl(discoverCountry)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 font-semibold transition"
+          >
+            TikTok Top Ads <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
+            href={generateGoogleTransparencyUrl(activeQuery, discoverCountry)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/25 text-amber-200 font-semibold transition"
+          >
+            Google Transparency <ExternalLink className="w-3 h-3" />
+          </a>
+          <a
+            href={generateGoogleTrendsUrl(activeQuery, discoverCountry)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-200 font-semibold transition"
+          >
+            <TrendingUp className="w-3 h-3" /> Google Trends <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
 
-              {/* Creative Thumbnail or Preview */}
-              {ad.creativeMediaUrl && (
-                <div className="relative h-40 bg-slate-900 overflow-hidden">
-                  <img
-                    src={ad.creativeMediaUrl}
-                    alt={ad.headline || 'Creative Media'}
-                    className="w-full h-full object-cover opacity-90"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent flex items-end p-3">
-                    <span className="text-white text-xs font-bold line-clamp-1">{ad.headline}</span>
-                  </div>
-                </div>
+        {discoverBanner && (
+          <div
+            role="status"
+            className={`relative z-10 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+              discoverBanner.tone === 'ok'
+                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-100'
+                : discoverBanner.tone === 'warn'
+                  ? 'bg-amber-500/15 border-amber-400/30 text-amber-100'
+                  : 'bg-rose-500/20 border-rose-400/35 text-rose-100'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {discoverBanner.tone === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
               )}
-
-              {/* Breakdown Fields */}
-              <div className="p-4 space-y-3 text-xs">
-                {/* Hook Text */}
-                {ad.hookText && (
-                  <div className="bg-amber-50/60 p-2.5 rounded-lg border border-amber-200/70">
-                    <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block">
-                      ⚡ Hook 3 giây đầu (Attention Grabber):
-                    </span>
-                    <p className="text-slate-800 font-medium mt-0.5 leading-snug">"{ad.hookText}"</p>
-                  </div>
-                )}
-
-                {/* Problem & Benefit */}
-                {ad.problemStated && (
-                  <div>
-                    <span className="text-[11px] font-semibold text-rose-700 block">
-                      Vấn đề nêu ra (Pain Point):
-                    </span>
-                    <p className="text-slate-600 mt-0.5">{ad.problemStated}</p>
-                  </div>
-                )}
-
-                {ad.benefitClaimed && (
-                  <div>
-                    <span className="text-[11px] font-semibold text-teal-700 block">
-                      Lợi ích hứa hẹn (Core Benefit):
-                    </span>
-                    <p className="text-slate-600 mt-0.5">{ad.benefitClaimed}</p>
-                  </div>
-                )}
-
-                {/* Proof Mechanism */}
-                {ad.proofMechanism && (
-                  <div>
-                    <span className="text-[11px] font-semibold text-indigo-700 block">
-                      Bằng chứng / Cơ chế (Proof Mechanism):
-                    </span>
-                    <p className="text-slate-600 mt-0.5">{ad.proofMechanism}</p>
-                  </div>
-                )}
-
-                {/* Ad Copy */}
-                {ad.adCopy && (
-                  <div className="pt-2 border-t border-slate-100">
-                    <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block">
-                      Nội dung bài viết (Ad Copy):
-                    </span>
-                    <p className="text-slate-600 mt-1 line-clamp-3 italic">"{ad.adCopy}"</p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Footer with External Link */}
-            <div className="p-4 pt-0">
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs">
-                <span className="font-semibold text-slate-700">CTA: {ad.cta || 'Shop Now'}</span>
-                <a
-                  href={ad.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-teal-600 hover:text-teal-700"
-                >
-                  Nguồn dẫn chứng <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              </div>
-            </div>
+              {discoverBanner.text}
+            </span>
+            {discoverBanner.fallbackUrl && (
+              <a
+                href={discoverBanner.fallbackUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold shrink-0"
+              >
+                Mở Ad Library <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </div>
+        )}
+      </section>
+
+      {/* Google Ads Transparency Advertiser Intelligence Panel */}
+      <GoogleAdvertiserIntelPanel
+        workspaceId={workspaceId}
+        stores={stores}
+        defaultMarket={defaultMarket}
+        initialRequest={initialAdvertiserIntel}
+        onSaveCreativeAsAd={onAddAd}
+        onQuickAddSisterStore={onQuickAddSisterStore}
+      />
+
+      {/* KPI Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        {[
+          { label: 'Tổng mẫu Ads', value: stats.total, accent: 'text-slate-900', onClick: () => { setOnlyWinning(false); setStatusFilter('ALL'); setEvidenceFilter('ALL'); } },
+          { label: 'Đang chạy (Active)', value: stats.active, accent: 'text-emerald-700', onClick: () => setStatusFilter(statusFilter === ObservationStatus.OBSERVED_ACTIVE ? 'ALL' : ObservationStatus.OBSERVED_ACTIVE) },
+          { label: 'Winning Ads (≥14 ngày)', value: stats.winning, accent: 'text-amber-600', onClick: () => setOnlyWinning((v) => !v), highlight: onlyWinning },
+          { label: 'Đã AI Bóc tách', value: stats.analyzed, accent: 'text-teal-700' },
+          { label: 'Đã thẩm định', value: stats.verified, accent: 'text-sky-700', onClick: () => setEvidenceFilter(evidenceFilter === EvidenceStatus.VERIFIED ? 'ALL' : EvidenceStatus.VERIFIED) },
+        ].map((tile) => (
+          <button
+            key={tile.label}
+            type="button"
+            onClick={tile.onClick}
+            className={`crh-card p-4 text-left transition-all ${
+              tile.highlight ? 'border-amber-400 ring-2 ring-amber-400/20' : 'hover:border-slate-300'
+            }`}
+          >
+            <div className="text-[11px] font-semibold text-slate-500">{tile.label}</div>
+            <div className={`mt-1 text-2xl font-extrabold font-mono tabular-nums ${tile.accent}`}>
+              {tile.value.toLocaleString('en-US')}
+            </div>
+          </button>
         ))}
       </div>
 
-      {/* Modal Add Ad */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-slate-900">Ghi nhận Ad Creative đối thủ</h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Phân tích cấu trúc quảng cáo và lưu nguồn dẫn chứng chính thức
-            </p>
+      {/* Filter Bar */}
+      <div className="crh-card p-4 flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+          <input
+            type="text"
+            aria-label="Tìm kiếm theo hook, nội dung copy hoặc thương hiệu"
+            placeholder="Tìm hook 3s, góc đánh, copy, advertiser..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="crh-input w-full pl-9 pr-3 py-2"
+          />
+        </div>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
+        <select
+          aria-label="Lọc theo nền tảng quảng cáo"
+          value={platformFilter}
+          onChange={(e) => setPlatformFilter(e.target.value)}
+          className="crh-select px-2.5 py-2"
+        >
+          <option value="ALL">Tất cả nền tảng</option>
+          <option value={AdPlatform.META}>Meta Ads</option>
+          <option value={AdPlatform.TIKTOK}>TikTok Top Ads</option>
+          <option value={AdPlatform.GOOGLE}>Google Ads</option>
+        </select>
+
+        <select
+          aria-label="Lọc theo trạng thái quan sát"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="crh-select px-2.5 py-2"
+        >
+          <option value="ALL">Mọi trạng thái</option>
+          {Object.entries(OBSERVATION_STATUS_LABELS).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          onClick={() => setOnlyWinning((v) => !v)}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+            onlyWinning
+              ? 'bg-amber-50 border-amber-300 text-amber-800'
+              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Flame className="w-3.5 h-3.5" />
+          Winning ≥14 ngày
+        </button>
+      </div>
+
+      {/* Empty / Filtered States */}
+      {ads.length === 0 ? (
+        <div className="crh-card p-12 text-center space-y-3.5">
+          <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center mx-auto">
+            <Megaphone className="w-7 h-7" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900">
+            Chưa có mẫu quảng cáo đối thủ nào
+          </h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+            Bấm <strong>Quét Ads tự động</strong> ngay phía trên để thu thập quảng cáo công khai của đối thủ, hoặc ghi nhận thủ công một mẫu ad kèm AI tự bóc tách Hook 3 giây đầu.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="crh-btn-primary px-4 py-2.5 text-xs"
+          >
+            <Plus className="w-4 h-4" /> Ghi nhận Ad Creative Đầu tiên
+          </button>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="crh-card p-8 text-center space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">Không tìm thấy mẫu quảng cáo nào khớp bộ lọc</h3>
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setPlatformFilter('ALL');
+              setStatusFilter('ALL');
+              setEvidenceFilter('ALL');
+              setOnlyWinning(false);
+            }}
+            className="crh-btn-secondary px-3.5 py-1.5 text-xs"
+          >
+            Xóa bộ lọc
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {filtered.map((ad) => {
+            const linkedProd = ad.productId ? productMap.get(ad.productId) : undefined;
+            const days = getActiveDays(ad);
+            const isWinning = days != null && days >= 14;
+            const ai = ad.aiAnalysis;
+            const isExpanded = expandedAiId === ad.id;
+
+            return (
+              <div
+                key={ad.id}
+                className="crh-card-interactive overflow-hidden flex flex-col justify-between"
+              >
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Nhà quảng cáo *</label>
+                  {/* Card Header */}
+                  <div className="p-4 bg-slate-50/75 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {getPlatformBadge(ad.platform)}
+                      <span className="text-xs font-bold text-slate-900 truncate">{ad.advertiserName}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {days != null && (
+                        <span
+                          title="Số ngày quan sát quảng cáo hoạt động"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                            isWinning
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {isWinning && <Flame className="w-3 h-3 text-amber-600" />}
+                          {days}d
+                        </span>
+                      )}
+                      {ai?.hookScore != null && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-50 text-teal-800 border border-teal-200/80">
+                          Hook {ai.hookScore}/100
+                        </span>
+                      )}
+                      {getStatusBadge(ad.status)}
+                    </div>
+                  </div>
+
+                  {/* Creative Media */}
+                  {ad.creativeMediaUrl && (
+                    <div className="relative h-44 bg-slate-900 overflow-hidden">
+                      <img
+                        src={ad.creativeMediaUrl}
+                        alt={ad.headline || 'Creative Media'}
+                        className="w-full h-full object-cover opacity-95"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-transparent to-transparent flex items-end p-3">
+                        <span className="text-white text-xs font-bold line-clamp-2">{ad.headline}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Content Breakdown */}
+                  <div className="p-4 space-y-3 text-xs">
+                    {linkedProd && (
+                      <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                        <span className="text-slate-400 shrink-0">SP liên kết:</span>
+                        <span className="font-semibold text-slate-800 truncate">{linkedProd.title}</span>
+                      </div>
+                    )}
+
+                    {ad.hookText && (
+                      <div className="bg-amber-50/75 p-2.5 rounded-xl border border-amber-200/80">
+                        <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block">
+                          ⚡ Hook 3 giây đầu
+                        </span>
+                        <p className="text-slate-900 font-semibold mt-0.5 leading-snug">&ldquo;{ad.hookText}&rdquo;</p>
+                      </div>
+                    )}
+
+                    {ad.problemStated && (
+                      <div>
+                        <span className="text-[10px] font-bold text-rose-700 uppercase">Pain Point:</span>
+                        <p className="text-slate-600 mt-0.5 leading-relaxed">{ad.problemStated}</p>
+                      </div>
+                    )}
+
+                    {ad.benefitClaimed && (
+                      <div>
+                        <span className="text-[10px] font-bold text-teal-700 uppercase">Lợi ích tuyên bố:</span>
+                        <p className="text-slate-600 mt-0.5 leading-relaxed">{ad.benefitClaimed}</p>
+                      </div>
+                    )}
+
+                    {ad.proofMechanism && (
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
+                        <span className="font-bold text-indigo-700">Bằng chứng: </span>
+                        <span className="text-slate-700">{ad.proofMechanism}</span>
+                      </div>
+                    )}
+
+                    {/* AI Strategic Teardown & Counter-Angles */}
+                    {ai && (
+                      <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-900 uppercase tracking-wider">
+                            <Sparkles className="w-3 h-3 text-teal-600" />
+                            Góc đánh AI: {ai.angle}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedAiId(isExpanded ? null : ad.id)}
+                            className="text-[10px] font-bold text-teal-700 hover:underline flex items-center gap-0.5 shrink-0"
+                          >
+                            {isExpanded ? 'Thu gọn' : 'Xem đối trọng'}
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                        </div>
+                        {isExpanded && (
+                          <div className="space-y-2 pt-1.5 border-t border-teal-200/60 text-[11px]">
+                            {ai.emotionalTrigger && (
+                              <p className="text-slate-700">
+                                <strong className="text-slate-900">Động lực cảm xúc:</strong> {ai.emotionalTrigger}
+                              </p>
+                            )}
+                            {ai.weaknesses?.length > 0 && (
+                              <div>
+                                <strong className="text-rose-700">Điểm yếu đối thủ:</strong>
+                                <ul className="mt-0.5 list-disc pl-4 text-slate-600 space-y-0.5">
+                                  {ai.weaknesses.map((w, i) => (
+                                    <li key={i}>{w}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {ai.counterAngles?.length > 0 && (
+                              <div>
+                                <strong className="text-teal-900">3 Góc đánh đối trọng đề xuất:</strong>
+                                <ul className="mt-1 space-y-1">
+                                  {ai.counterAngles.map((c, i) => (
+                                    <li key={i} className="p-2 rounded-lg bg-white border border-teal-100 text-slate-800 leading-snug">
+                                      {c}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                      <span>{ad.country} · {getEvidenceBadge(ad.evidenceStatus)}</span>
+                      <span>
+                        {ad.sourceReportedStartAt
+                          ? `Chạy từ ${new Date(ad.sourceReportedStartAt).toLocaleDateString('vi-VN')}`
+                          : ad.firstSeenAt
+                            ? `Thấy ${new Date(ad.firstSeenAt).toLocaleDateString('vi-VN')}`
+                            : 'Mới ghi nhận'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Bar */}
+                <div className="px-4 py-3 bg-slate-50/60 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={analyzingId === ad.id}
+                      onClick={() => handleAiTeardownCard(ad)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {analyzingId === ad.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      {ai ? 'Phân tích lại' : 'AI Bóc tách'}
+                    </button>
+
+                    {onLaunchExperimentFromAd && (
+                      <button
+                        type="button"
+                        onClick={() => onLaunchExperimentFromAd(ad)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-slate-800 text-teal-300 font-semibold transition-colors"
+                      >
+                        <FlaskConical className="w-3 h-3" />
+                        Test Campaign
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      title="Thẩm định bằng chứng"
+                      onClick={() => {
+                        setVerifyingAd(ad);
+                        setVerifyForm({
+                          evidenceStatus: ad.evidenceStatus,
+                          evidenceUrl: ad.evidenceUrl || '',
+                          verificationNote: '',
+                          verifiedBy: ad.verifiedBy || 'Researcher',
+                        });
+                      }}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-white border border-transparent hover:border-slate-200 transition"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    </button>
+
+                    <a
+                      href={ad.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Mở nguồn Ad Library"
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-white border border-transparent hover:border-slate-200 transition"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+
+                    {onDeleteAd && (
+                      <button
+                        type="button"
+                        title="Xóa mẫu quảng cáo"
+                        disabled={deletingId === ad.id}
+                        onClick={async () => {
+                          setDeletingId(ad.id);
+                          try {
+                            await onDeleteAd(ad.id);
+                          } finally {
+                            setDeletingId(null);
+                          }
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal Add Ad (Portal-anchored + Searchable ProductCombobox + AI Autofill) */}
+      <ModalDialog
+        open={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title="Ghi nhận Ad Creative Đối thủ Mới"
+        description="Dán nội dung quảng cáo và bấm AI Tự bóc tách để tự điền Hook 3s, Pain Point, Lợi ích và Bằng chứng"
+        maxWidthClass="max-w-xl"
+      >
+        {formError && (
+          <div role="alert" className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            {formError}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="ad-advertiser-input" className="block font-semibold text-slate-700">
+                Nhà quảng cáo (Advertiser) *
+              </label>
+              <input
+                id="ad-advertiser-input"
+                type="text"
+                required
+                placeholder="VD: YODY / Gymshark"
+                value={formData.advertiserName}
+                onChange={(e) => setFormData({ ...formData, advertiserName: e.target.value })}
+                className="mt-1 crh-input w-full px-3 py-2"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ad-platform-select" className="block font-semibold text-slate-700">
+                Nền tảng chạy ads
+              </label>
+              <select
+                id="ad-platform-select"
+                value={formData.platform}
+                onChange={(e) => setFormData({ ...formData, platform: e.target.value as any })}
+                className="mt-1 crh-input w-full px-3 py-2 bg-white"
+              >
+                <option value={AdPlatform.META}>Meta Ads</option>
+                <option value={AdPlatform.TIKTOK}>TikTok Top Ads</option>
+                <option value={AdPlatform.GOOGLE}>Google Ads</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="ad-copy-quick" className="block font-semibold text-slate-700">
+                Nội dung bài quảng cáo (Ad Copy)
+              </label>
+              <button
+                type="button"
+                disabled={autoFilling || (!formData.adCopy.trim() && !formData.hookText.trim())}
+                onClick={handleAiAutoFillForm}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-bold text-teal-800 disabled:opacity-40 transition"
+              >
+                {autoFilling ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                AI Tự bóc tách từ Copy
+              </button>
+            </div>
+            <textarea
+              id="ad-copy-quick"
+              rows={3}
+              placeholder="Dán nguyên văn caption quảng cáo đối thủ để AI tự phân tích Hook 3s, Pain Point, Lợi ích..."
+              value={formData.adCopy}
+              onChange={(e) => setFormData({ ...formData, adCopy: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="ad-hook-input" className="block font-semibold text-slate-700">
+              ⚡ Hook 3 giây đầu (Attention Grabber) *
+            </label>
+            <input
+              id="ad-hook-input"
+              type="text"
+              required
+              placeholder="VD: Mặc áo polo cả ngày nắng nóng vẫn mát lạnh..."
+              value={formData.hookText}
+              onChange={(e) => setFormData({ ...formData, hookText: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2 font-medium"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="ad-source-url-input" className="block font-semibold text-slate-700">
+              URL Thư viện Quảng cáo (Source URL) *
+            </label>
+            <input
+              id="ad-source-url-input"
+              type="url"
+              required
+              placeholder="https://www.facebook.com/ads/library/?id=..."
+              value={formData.sourceUrl}
+              onChange={(e) => setFormData({ ...formData, sourceUrl: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2 font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Liên kết Sản phẩm trong kho (tìm nhanh trong {products.length.toLocaleString('en-US')} SP)
+            </label>
+            <ProductCombobox
+              products={products}
+              value={formData.productId}
+              onChange={(productId) => setFormData({ ...formData, productId })}
+              allowEmpty
+            />
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+              className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-900"
+            >
+              {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              {showAdvanced ? 'Thu gọn phân tích chi tiết' : 'Mở rộng phân tích (Pain Point, Lợi ích, Bằng chứng, Landing Page)'}
+            </button>
+          </div>
+
+          {showAdvanced && (
+            <div className="space-y-3 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="ad-problem-input" className="block font-medium text-slate-700">
+                    Vấn đề nêu ra (Pain Point)
+                  </label>
                   <input
+                    id="ad-problem-input"
                     type="text"
-                    required
-                    placeholder="The Ridge / Caraway"
-                    value={formData.advertiserName}
-                    onChange={(e) => setFormData({ ...formData, advertiserName: e.target.value })}
-                    className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={formData.problemStated}
+                    onChange={(e) => setFormData({ ...formData, problemStated: e.target.value })}
+                    className="mt-1 crh-input w-full px-3 py-2"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Nền tảng</label>
+                  <label htmlFor="ad-benefit-input" className="block font-medium text-slate-700">
+                    Lợi ích tuyên bố (Benefit)
+                  </label>
+                  <input
+                    id="ad-benefit-input"
+                    type="text"
+                    value={formData.benefitClaimed}
+                    onChange={(e) => setFormData({ ...formData, benefitClaimed: e.target.value })}
+                    className="mt-1 crh-input w-full px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="ad-proof-input" className="block font-medium text-slate-700">
+                    Cơ chế bằng chứng
+                  </label>
+                  <input
+                    id="ad-proof-input"
+                    type="text"
+                    value={formData.proofMechanism}
+                    onChange={(e) => setFormData({ ...formData, proofMechanism: e.target.value })}
+                    className="mt-1 crh-input w-full px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ad-landing-url-input" className="block font-medium text-slate-700">
+                    URL Trang đích (Landing Page)
+                  </label>
+                  <input
+                    id="ad-landing-url-input"
+                    type="url"
+                    placeholder="https://brand.com/products/..."
+                    value={formData.landingUrl}
+                    onChange={(e) => setFormData({ ...formData, landingUrl: e.target.value })}
+                    className="mt-1 crh-input w-full px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="ad-country-select" className="block font-medium text-slate-700">
+                    Quốc gia
+                  </label>
                   <select
-                    value={formData.platform}
-                    onChange={(e) => setFormData({ ...formData, platform: e.target.value as any })}
-                    className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white"
+                    id="ad-country-select"
+                    value={formData.country}
+                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                    className="mt-1 crh-input w-full px-3 py-2 bg-white"
                   >
-                    <option value={AdPlatform.META}>Meta Ads</option>
-                    <option value={AdPlatform.TIKTOK}>TikTok Top Ads</option>
-                    <option value={AdPlatform.GOOGLE}>Google Ads</option>
+                    {SUPPORTED_MARKETS.map((m) => (
+                      <option key={m.code} value={m.code}>
+                        {getMarketDisplay(m.code)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="ad-status-select" className="block font-medium text-slate-700">
+                    Trạng thái quan sát
+                  </label>
+                  <select
+                    id="ad-status-select"
+                    value={formData.status}
+                    onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
+                    className="mt-1 crh-input w-full px-3 py-2 bg-white"
+                  >
+                    {Object.entries(OBSERVATION_STATUS_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">⚡ Hook 3 giây đầu *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ví dụ: Đừng ngồi lên chiếc ví dày cộp làm hỏng cột sống của bạn..."
-                  value={formData.hookText}
-                  onChange={(e) => setFormData({ ...formData, hookText: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+                <label htmlFor="ad-researcher-notes" className="block font-medium text-slate-700">
+                  Nhận định của Researcher
+                </label>
+                <textarea
+                  id="ad-researcher-notes"
+                  rows={2}
+                  value={formData.researcherNotes}
+                  onChange={(e) => setFormData({ ...formData, researcherNotes: e.target.value })}
+                  className="mt-1 crh-input w-full px-3 py-2"
                 />
               </div>
+            </div>
+          )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Vấn đề nêu ra (Pain Point)</label>
-                <input
-                  type="text"
-                  placeholder="Đau lưng, rủi ro bị trộm sóng RFID..."
-                  value={formData.problemStated}
-                  onChange={(e) => setFormData({ ...formData, problemStated: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Lợi ích cốt lõi (Core Benefit)</label>
-                <input
-                  type="text"
-                  placeholder="Siêu mỏng, bỏ túi trước, bảo hành trọn đời..."
-                  value={formData.benefitClaimed}
-                  onChange={(e) => setFormData({ ...formData, benefitClaimed: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Bằng chứng / Kiểm nghiệm (Proof Mechanism)</label>
-                <input
-                  type="text"
-                  placeholder="Kiểm tra không chứa PFAS, xe tải cán qua không hỏng..."
-                  value={formData.proofMechanism}
-                  onChange={(e) => setFormData({ ...formData, proofMechanism: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700">URL Nguồn Ad Library (Source URL) *</label>
-                <input
-                  type="url"
-                  required
-                  placeholder="https://www.facebook.com/ads/library/?id=..."
-                  value={formData.sourceUrl}
-                  onChange={(e) => setFormData({ ...formData, sourceUrl: e.target.value })}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white rounded-lg transition shadow-sm"
-                >
-                  {submitting ? 'Đang lưu...' : 'Lưu Ad Creative'}
-                </button>
-              </div>
-            </form>
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => setIsModalOpen(false)} className="crh-btn-secondary px-4 py-2 text-xs">
+              Hủy
+            </button>
+            <button type="submit" disabled={submitting} className="crh-btn-primary px-4 py-2 text-xs">
+              {submitting ? 'Đang lưu...' : 'Lưu Ad Creative'}
+            </button>
           </div>
-        </div>
-      )}
+        </form>
+      </ModalDialog>
+
+      {/* Modal Verify Evidence */}
+      <ModalDialog
+        open={!!verifyingAd}
+        onClose={() => setVerifyingAd(null)}
+        title="Thẩm định Bằng chứng Quảng cáo"
+        description={verifyingAd ? `${verifyingAd.advertiserName} · ${verifyingAd.platform.toUpperCase()}` : undefined}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleUpdateEvidence} className="space-y-3.5 text-xs">
+          <div>
+            <label className="block font-semibold text-slate-700">Trạng thái kiểm chứng</label>
+            <select
+              value={verifyForm.evidenceStatus}
+              onChange={(e) => setVerifyForm({ ...verifyForm, evidenceStatus: e.target.value as EvidenceStatus })}
+              className="mt-1 crh-input w-full px-3 py-2 bg-white"
+            >
+              {Object.entries(EVIDENCE_STATUS_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700">Link bằng chứng độc lập (nếu có)</label>
+            <input
+              type="url"
+              placeholder="https://..."
+              value={verifyForm.evidenceUrl}
+              onChange={(e) => setVerifyForm({ ...verifyForm, evidenceUrl: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2 font-mono"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700">Người thẩm định</label>
+            <input
+              type="text"
+              value={verifyForm.verifiedBy}
+              onChange={(e) => setVerifyForm({ ...verifyForm, verifiedBy: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700">Ghi chú kiểm chứng</label>
+            <textarea
+              rows={2}
+              value={verifyForm.verificationNote}
+              onChange={(e) => setVerifyForm({ ...verifyForm, verificationNote: e.target.value })}
+              className="mt-1 crh-input w-full px-3 py-2"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => setVerifyingAd(null)} className="crh-btn-secondary px-4 py-2 text-xs">
+              Hủy
+            </button>
+            <button type="submit" disabled={submitting} className="crh-btn-primary px-4 py-2 text-xs">
+              {submitting ? 'Đang lưu...' : 'Lưu thẩm định'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
     </div>
   );
 }
-

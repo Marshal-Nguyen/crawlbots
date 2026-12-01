@@ -1,27 +1,47 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { apiErrorMessage } from '@crh/shared';
+import { LoginView, CreateWorkspaceView } from '@/components/AccessView';
 import { Header } from '@/components/Header';
-import { OverviewView } from '@/components/OverviewView';
 import { StoresView } from '@/components/StoresView';
 import { ProductsView } from '@/components/ProductsView';
 import { AdsView } from '@/components/AdsView';
 import { CompareView } from '@/components/CompareView';
 import { OpportunityView } from '@/components/OpportunityView';
 import { ProfitCalcView } from '@/components/ProfitCalcView';
-import { ExperimentsView } from '@/components/ExperimentsView';
+import { ExperimentsView, type ExperimentPrefill } from '@/components/ExperimentsView';
 import { JobsView } from '@/components/JobsView';
 import { ReportsView } from '@/components/ReportsView';
 import { SettingsView } from '@/components/SettingsView';
 import {
+  WorkspaceEditModal,
+  WorkspaceDeleteModal,
+  type WorkspaceDataSummary,
+} from '@/components/WorkspaceManagePanel';
+import { NicheRadarView, type NicheRadarLaunchIntent, type RankSnapshotPayload } from '@/components/NicheRadarView';
+import { SectionTabs } from '@/components/SectionTabs';
+import { CompetitorDashboard } from '@/components/dashboard/CompetitorDashboard';
+import {
   Workspace,
+  WorkspaceUpdateInput,
+  NicheDefinition,
   Store,
   Product,
   Ad,
   Experiment,
   CollectionJob,
   ResearchWorkflowState,
+  ProfitCalculatorInput,
+  getMarketInfo,
 } from '@crh/shared';
+import {
+  RankedOpportunityCandidate,
+  rankOpportunityCandidates,
+  ScoreCriteriaInput,
+  ScoreWeightsInput,
+} from '@crh/analysis';
+import { CostScenarioRecord, ScorecardRecord } from '@crh/db';
 import {
   BarChart3,
   Store as StoreIcon,
@@ -34,60 +54,296 @@ import {
   Activity,
   FileSpreadsheet,
   Settings,
+  ChevronRight,
+  Menu,
+  X,
+  Flame,
 } from 'lucide-react';
 
+/*
+ * Navigation follows the analyst's daily workflow:
+ * Overview -> Niche Trend Radar -> Catalog Explorer -> Competitors & Crawl -> Analysis -> Reports -> Settings.
+ * Tab ids stay identical so existing deep links (?tab=jobs, ?tab=profit-calc...) keep working.
+ */
+const SECTIONS = [
+  { id: 'overview', group: 'Quy trình nghiên cứu', label: 'Bắt đầu & Tổng quan', tabs: [{ id: 'overview', label: 'Bắt đầu & Tổng quan' }] },
+  { id: 'niche-radar', group: 'Quy trình nghiên cứu', label: '1. Radar Ngách (R/TR)', tabs: [{ id: 'niche-radar', label: 'Radar Ngách & Rank (R/TR)' }] },
+  { id: 'catalog', group: 'Quy trình nghiên cứu', label: '2. Kho Sản phẩm', tabs: [{ id: 'products', label: 'Kho sản phẩm' }, { id: 'compare', label: 'So sánh chi tiết' }] },
+  { id: 'competitors', group: 'Quy trình nghiên cứu', label: '3. Đối thủ, Crawl & Ads', tabs: [{ id: 'stores', label: 'Store đối thủ' }, { id: 'jobs', label: 'Tiến trình Crawl' }, { id: 'ads', label: 'Quảng cáo' }] },
+  { id: 'analysis', group: 'Chốt kèo & Báo cáo', label: '4. Tính lời & Chấm điểm', tabs: [{ id: 'profit-calc', label: 'Tính lợi nhuận' }, { id: 'opportunity', label: 'Chấm điểm chọn kèo' }, { id: 'experiments', label: 'Thử nghiệm Ads' }] },
+  { id: 'reports', group: 'Chốt kèo & Báo cáo', label: '5. Nhập / Xuất Excel', tabs: [{ id: 'reports', label: 'Báo cáo & Nhập/Xuất' }] },
+  { id: 'settings', group: 'Hệ thống', label: 'Cài đặt & Cắm Tool', tabs: [{ id: 'settings', label: 'Cài đặt & Cắm Tool' }] },
+] as const;
+const sectionOfTab = (tab: string) => SECTIONS.find((sec) => sec.tabs.some((t) => t.id === tab)) ?? SECTIONS[0];
+
+interface NavGroup {
+  title: string;
+  items: {
+    section: string;
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number | string;
+  }[];
+}
+
 export default function DashboardPage() {
-  const [activeTab, setActiveTab] = useState('overview');
+  const [user,setUser] = useState<{id:string;name:string;role:string;memberships?:Array<{workspaceId:string;role:string}>}|null>(null);
+  const [needsLogin,setNeedsLogin] = useState(false);
+  const [loadError,setLoadError] = useState('');
+  const [mutationError,setMutationError] = useState('');
+  const [mutationNotice,setMutationNotice] = useState('');
+  const [creatingWorkspace,setCreatingWorkspace] = useState(false);
+  const [editingWorkspace,setEditingWorkspace] = useState(false);
+  const [deletingWorkspace,setDeletingWorkspace] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const activeWorkspaceIdRef = useRef<string>('');
+  activeWorkspaceIdRef.current = activeWorkspaceId;
+  const lastSyncedDoneCountRef = useRef<Record<string, number>>({});
+  const currentProductsCountRef = useRef<number>(0);
+  const [activeTab, setActiveTab] = useState<string>('overview');
+  // A stale error from another screen must not look like a failure of the current one.
+  useEffect(()=>{setMutationError('');setMutationNotice('');},[activeTab]);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
+  const [selectedStoreFilter, setSelectedStoreFilter] = useState<string>('ALL');
+  const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
+  const [experimentPrefill, setExperimentPrefill] = useState<ExperimentPrefill | null>(null);
+  const [radarLaunchIntent, setRadarLaunchIntent] = useState<NicheRadarLaunchIntent | null>(null);
+  const [advertiserIntelIntent, setAdvertiserIntelIntent] = useState<{
+    query: string;
+    country?: string;
+    nonce: number;
+  } | null>(null);
+  const [invalidRequestedProductId, setInvalidRequestedProductId] = useState<string | null>(null);
+
   const [stores, setStores] = useState<Store[]>([]);
+  const [customNiches, setCustomNiches] = useState<NicheDefinition[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [ads, setAds] = useState<Ad[]>([]);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [jobs, setJobs] = useState<CollectionJob[]>([]);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [workerHealth, setWorkerHealth] = useState<{ online: boolean; lastSeenAt: string | null } | null>(null);
+  const [costScenarios, setCostScenarios] = useState<CostScenarioRecord[]>([]);
+  const [scorecards, setScorecards] = useState<ScorecardRecord[]>([]);
+  const [rankedCandidates, setRankedCandidates] = useState<RankedOpportunityCandidate[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Load initial data from APIs
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const [wsRes, storesRes, prodsRes, adsRes, expRes, jobsRes] = await Promise.all([
-          fetch('/api/workspaces').then((r) => r.json()),
-          fetch('/api/stores').then((r) => r.json()),
-          fetch('/api/products').then((r) => r.json()),
-          fetch('/api/ads').then((r) => r.json()),
-          fetch('/api/experiments').then((r) => r.json()),
-          fetch('/api/jobs').then((r) => r.json()),
-        ]);
-
-        if (wsRes.success) {
-          setWorkspaces(wsRes.data);
-          setActiveWorkspaceId(wsRes.data[0]?.id || '');
-        }
-        if (storesRes.success) setStores(storesRes.data);
-        if (prodsRes.success) {
-          setProducts(prodsRes.data);
-          setSelectedProduct(prodsRes.data[0] || null);
-        }
-        if (adsRes.success) setAds(adsRes.data);
-        if (expRes.success) setExperiments(expRes.data);
-        if (jobsRes.success) setJobs(jobsRes.data);
-      } catch (err) {
-        console.error('Lỗi tải dữ liệu dashboard:', err);
-      } finally {
-        setLoading(false);
+  // Sync state with URL query params (?workspace=...&tab=...&productId=...&store=...)
+  const updateUrlParams = useCallback(
+    (wsId: string, tab: string, prodId: string | null, storeId?: string) => {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      if (wsId) params.set('workspace', wsId);
+      if (tab) params.set('tab', tab);
+      if (prodId) {
+        params.set('productId', prodId);
+      } else {
+        params.delete('productId');
       }
-    }
-    loadData();
-  }, []);
+      if (storeId !== undefined) {
+        if (storeId && storeId !== 'ALL') {
+          params.set('store', storeId);
+        } else {
+          params.delete('store');
+        }
+      }
+      const newUrl = `${window.location.pathname}?${params.toString()}`;
+      window.history.replaceState({}, '', newUrl);
+    },
+    []
+  );
 
-  // Filter data by active workspace
-  const currentStores = stores.filter((s) => !activeWorkspaceId || s.workspaceId === activeWorkspaceId);
-  const currentProducts = products.filter((p) => !activeWorkspaceId || p.workspaceId === activeWorkspaceId);
-  const currentAds = ads.filter((a) => !activeWorkspaceId || a.workspaceId === activeWorkspaceId);
-  const currentExperiments = experiments.filter((e) => !activeWorkspaceId || e.workspaceId === activeWorkspaceId);
-  const currentJobs = jobs.filter((j) => !activeWorkspaceId || j.workspaceId === activeWorkspaceId);
+  useEffect(() => {
+    let cancelled=false;
+    async function init(){
+      try{
+        const session=await fetch('/api/auth/session');
+        if(session.status===401){setNeedsLogin(true);setLoading(false);return;}
+        const principal=await session.json();
+        if(!session.ok)throw new Error(apiErrorMessage(principal.error));
+        if(cancelled)return;
+        setUser(principal.data);
+        const response=await fetch('/api/workspaces');const result=await response.json();
+        if(!response.ok)throw new Error(apiErrorMessage(result.error));
+        if(cancelled)return;
+        setWorkspaces(result.data);
+        const query=new URLSearchParams(window.location.search);
+        setActiveTab(query.get('tab')||'overview');
+        const requestedStore = query.get('store');
+        if (requestedStore) setSelectedStoreFilter(requestedStore);
+        const requested=query.get('workspace');
+        const workspace=result.data.find((w:Workspace)=>w.id===requested)||result.data[0];
+        if(workspace)setActiveWorkspaceId(workspace.id);else setLoading(false);
+      }catch(e){if(!cancelled){setLoadError(e instanceof Error?e.message:'Không thể tải ứng dụng.');setLoading(false);}}
+    }
+    void init();return()=>{cancelled=true;};
+  },[]);
+
+  useEffect(()=>{
+    if(!activeWorkspaceId)return;
+    const targetWsId = activeWorkspaceId;
+    const controller=new AbortController();setLoading(true);setLoadError('');
+    async function load(){
+      try{
+        const routes=['stores','products','ads','experiments','jobs','profit-calc','scores','niches'];
+        const data=await Promise.all(routes.map(async(route)=>{const response=await fetch(`/api/${route}?workspaceId=${encodeURIComponent(targetWsId)}`,{signal:controller.signal});const result=await response.json();if(!response.ok){if(response.status===401)setNeedsLogin(true);throw new Error(apiErrorMessage(result.error));}return result.data;}));
+        if(controller.signal.aborted || activeWorkspaceIdRef.current !== targetWsId)return;
+        setStores(data[0]);setProducts(data[1]);setAds(data[2]);setExperiments(data[3]);setJobs(data[4]);setCostScenarios(data[5]);setScorecards(data[6].scorecards||[]);setCustomNiches(data[7]||[]);
+        const requested=new URLSearchParams(window.location.search).get('productId');
+        const product=data[1].find((p:Product)=>p.id===requested);
+        setSelectedProductId(product?.id||data[1][0]?.id||null);
+        setInvalidRequestedProductId(requested&&!product?requested:null);
+        setRankedCandidates(rankOpportunityCandidates(data[1],data[6].scorecards||[]).allCandidates);
+      }catch(e){if(!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId)setLoadError(e instanceof Error?e.message:'Không thể tải workspace.');}
+      finally{if(!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId)setLoading(false);}
+    }
+    void load();return()=>controller.abort();
+  },[activeWorkspaceId]);
+
+  // Update URL whenever active state changes
+  useEffect(() => {
+    if (!loading && activeWorkspaceId) {
+      updateUrlParams(activeWorkspaceId, activeTab, selectedProductId, selectedStoreFilter);
+    }
+  }, [activeWorkspaceId, activeTab, selectedProductId, selectedStoreFilter, loading, updateUrlParams]);
+
+  // Handle Workspace Switch (Fixes A2: Reset or validate selectedProductId)
+  const handleSelectWorkspace = (newWsId: string) => {
+    setActiveWorkspaceId(newWsId);
+    setSelectedStoreFilter('ALL');
+    setInvalidRequestedProductId(null);
+
+    const wsProducts = products.filter((p) => p.workspaceId === newWsId);
+    const stillValid = wsProducts.some((p) => p.id === selectedProductId);
+    const nextProdId = stillValid ? selectedProductId : wsProducts[0]?.id || null;
+    setSelectedProductId(nextProdId);
+
+    // Recompute ranking for the newly selected workspace
+    const wsScorecards = scorecards.filter((s) => s.workspaceId === newWsId);
+    const ranked = rankOpportunityCandidates(wsProducts, wsScorecards);
+    setRankedCandidates(ranked.allCandidates);
+
+    updateUrlParams(newWsId, activeTab, nextProdId, 'ALL');
+  };
+
+  // Filter scoped data strictly by active workspace (A2)
+  const currentWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || null;
+  const currentStores = stores.filter((s) => s.workspaceId === activeWorkspaceId);
+  const currentNiches = customNiches.filter((n) => n.workspaceId === activeWorkspaceId);
+  const currentProducts = products.filter((p) => p.workspaceId === activeWorkspaceId);
+  const currentAds = ads.filter((a) => a.workspaceId === activeWorkspaceId);
+  const currentExperiments = experiments.filter((e) => e.workspaceId === activeWorkspaceId);
+  const currentJobs = jobs.filter((j) => j.workspaceId === activeWorkspaceId);
+  const isWorkspaceAdmin =
+    user?.role !== 'viewer' &&
+    (user?.memberships?.some((m) => m.workspaceId === activeWorkspaceId && m.role === 'admin') ?? false);
+  const currentCostScenarios = costScenarios.filter((c) => c.workspaceId === activeWorkspaceId);
+
+  const selectedProduct =
+    currentProducts.find((p) => p.id === selectedProductId) ||
+    currentProducts[0] ||
+    null;
+
+  const currentScorecard = selectedProduct
+    ? scorecards.find((s) => s.productId === selectedProduct.id && s.workspaceId === activeWorkspaceId) || null
+    : null;
+
+  const runningJobsCount = currentJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length;
+  const succeededJobsCount = currentJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
+  const hasActiveJobs = runningJobsCount > 0;
+  currentProductsCountRef.current = currentProducts.length;
+  const canManageCollection = user?.role === 'admin' || isWorkspaceAdmin;
+  const workspaceSummary: WorkspaceDataSummary = {
+    products: currentProducts.length,
+    stores: currentStores.length,
+    niches: currentNiches.length,
+    ads: currentAds.length,
+    experiments: currentExperiments.length,
+    jobs: currentJobs.length,
+    runningJobs: runningJobsCount,
+    scorecards: scorecards.filter((s) => s.workspaceId === activeWorkspaceId).length,
+    costScenarios: currentCostScenarios.length,
+  };
+
+  useEffect(() => {
+    const shouldPoll = ['overview', 'niche-radar', 'jobs', 'stores', 'products'].includes(activeTab) || hasActiveJobs;
+    if (!shouldPoll || !activeWorkspaceId) return;
+    const controller = new AbortController();
+    let lastCatalogRefresh = 0;
+    const targetWsId = activeWorkspaceId;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal });
+        if (response.status === 401) {
+          if (!controller.signal.aborted) setNeedsLogin(true);
+          return;
+        }
+        const text = await response.text();
+        const result = text ? JSON.parse(text) : null;
+        if (result?.success && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
+          const nextJobs: CollectionJob[] = result.data || [];
+          setJobs((prev) => [...prev.filter((job) => job.workspaceId !== targetWsId), ...nextJobs]);
+          setWorkerHealth(result.worker || null);
+          const doneCount = nextJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
+          const activeCount = nextJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length;
+          const now = Date.now();
+          const prevSyncedDone = lastSyncedDoneCountRef.current[targetWsId];
+          const hasCompletedCatalogJob = nextJobs.some(
+            (j) =>
+              (j.state === 'succeeded' || j.state === 'partial') &&
+              (j.kind === 'store_check' || j.kind === 'product_scrape')
+          );
+          // Refresh catalog when: (1) a new job finished since last synced count, OR (2) workspace has 0 loaded products despite a finished crawl job.
+          const progressed =
+            (prevSyncedDone !== undefined && doneCount > prevSyncedDone) ||
+            (hasCompletedCatalogJob && currentProductsCountRef.current === 0 && prevSyncedDone !== doneCount);
+          if (progressed && (activeCount === 0 || now - lastCatalogRefresh >= 8000)) {
+            lastCatalogRefresh = now;
+            const [prodsSettled, storesSettled, scoresSettled] = await Promise.allSettled([
+              fetch(`/api/products?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal }).then((r) => r.json()),
+              fetch(`/api/stores?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal }).then((r) => r.json()),
+              fetch(`/api/scores?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal }).then((r) => r.json()),
+            ]);
+            const prodsOk = prodsSettled.status === 'fulfilled' && prodsSettled.value?.success;
+            const storesOk = storesSettled.status === 'fulfilled' && storesSettled.value?.success;
+            const scoresOk = scoresSettled.status === 'fulfilled' && scoresSettled.value?.success;
+            if (prodsOk && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
+              setProducts((prev) => [...prev.filter((p) => p.workspaceId !== targetWsId), ...prodsSettled.value.data]);
+              currentProductsCountRef.current = prodsSettled.value.data.length;
+            }
+            if (storesOk && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
+              setStores((prev) => [...prev.filter((st) => st.workspaceId !== targetWsId), ...storesSettled.value.data]);
+            }
+            if (scoresOk && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
+              setScorecards((prev) => [
+                ...prev.filter((sc) => sc.workspaceId !== targetWsId),
+                ...(scoresSettled.value.data?.scorecards || []),
+              ]);
+            }
+            if (prodsOk && storesOk) {
+              lastSyncedDoneCountRef.current[targetWsId] = doneCount;
+            }
+            return;
+          }
+          if (prevSyncedDone === undefined && (!hasCompletedCatalogJob || currentProductsCountRef.current > 0)) {
+            lastSyncedDoneCountRef.current[targetWsId] = doneCount;
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) setWorkerHealth(null);
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, activeTab === 'jobs' ? 3000 : 5000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [activeTab, activeWorkspaceId, hasActiveJobs]);
 
   // Actions
   const handleAddStore = async (storeData: any) => {
@@ -96,21 +352,154 @@ export default function DashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...storeData, workspaceId: activeWorkspaceId }),
     }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setStores((prev) => [res.data, ...prev]);
     }
+  };
+
+  const handleAddProduct = async (prodData: any) => {
+    const res = await fetch('/api/products', {
+      signal: AbortSignal.timeout(20000),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...prodData, workspaceId: activeWorkspaceId }),
+    }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
+    if (res.success) {
+      setProducts((prev) => [res.data, ...prev.filter((p) => p.id !== res.data.id)]);
+      setSelectedProductId(res.data.id);
+      return res.data;
+    }
+    throw new Error(apiErrorMessage(res.error));
   };
 
   const handleUpdateWorkflowState = async (productId: string, newState: ResearchWorkflowState) => {
     const res = await fetch(`/api/products/${productId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflowState: newState }),
+      body: JSON.stringify({ workflowState: newState, workspaceId: activeWorkspaceId }),
     }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setProducts((prev) =>
         prev.map((p) => (p.id === productId ? { ...p, workflowState: newState } : p))
       );
+    }
+  };
+
+  const handleAddObservation = async (productId: string, obs: any) => {
+    const res = await fetch(`/api/products/${productId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add_observation',
+        workspaceId: activeWorkspaceId,
+        ...obs,
+      }),
+    }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
+    if (res.success) {
+      setProducts((prev) => prev.map((p) => (p.id === productId ? res.data : p)));
+      return res.data;
+    }
+    throw new Error(apiErrorMessage(res.error));
+  };
+
+  const handleRecordRankSnapshots = async (productId: string, snapshots: RankSnapshotPayload[]) => {
+    const res = await fetch(`/api/products/${productId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'record_rank_snapshots',
+        workspaceId: activeWorkspaceId,
+        snapshots,
+        recordedBy: user?.name || 'Researcher',
+      }),
+    }).then((r) => r.json());
+    if (!res.success) {
+      const message = apiErrorMessage(res.error);
+      setMutationError(message);
+      if (res.error?.code === 'UNAUTHENTICATED') setNeedsLogin(true);
+      throw new Error(message);
+    }
+    setProducts((prev) => prev.map((p) => (p.id === productId ? res.data : p)));
+    return res.data;
+  };
+
+  const handleSaveCostScenario = async (productId: string, input: ProfitCalculatorInput) => {
+    const res = await fetch('/api/profit-calc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...input,
+        productId,
+        workspaceId: activeWorkspaceId,
+        save: true,
+      }),
+    }).then((r) => r.json());
+    if (!res.success) throw new Error(apiErrorMessage(res.error));
+    if (res.success && res.data.savedRecord) {
+      setCostScenarios((prev) => {
+        const idx = prev.findIndex((c) => c.productId === productId);
+        if (idx !== -1) {
+          const next = [...prev];
+          next[idx] = res.data.savedRecord;
+          return next;
+        }
+        return [res.data.savedRecord, ...prev];
+      });
+    }
+  };
+
+  const handleSaveScorecard = async (
+    productId: string,
+    scoresInput: ScoreCriteriaInput,
+    options?: {
+      weights?: ScoreWeightsInput;
+      evidenceNote?: string | null;
+      evidenceUrl?: string | null;
+      dataMode?: string;
+    }
+  ) => {
+    const res = await fetch('/api/scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: activeWorkspaceId,
+        productId,
+        demandScore: scoresInput.demand,
+        marginScore: scoresInput.margin,
+        sourcingScore: scoresInput.sourcing,
+        differentiationScore: scoresInput.differentiation,
+        creativeScore: scoresInput.creative,
+        riskScore: scoresInput.risk,
+        customWeights: options?.weights,
+        evidenceNote: options?.evidenceNote,
+        evidenceUrl: options?.evidenceUrl,
+        dataMode: options?.dataMode,
+      }),
+    }).then((r) => r.json());
+
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
+    if (res.success) {
+      setScorecards((prev) => {
+        const idx = prev.findIndex((s) => s.productId === productId);
+        if (idx !== -1) {
+          const next = [...prev];
+          next[idx] = res.data;
+          return next;
+        }
+        return [res.data, ...prev];
+      });
+
+      // Update ranking
+      const updatedScorecards = [
+        res.data,
+        ...scorecards.filter((s) => s.productId !== productId),
+      ];
+      const ranked = rankOpportunityCandidates(currentProducts, updatedScorecards);
+      setRankedCandidates(ranked.allCandidates);
     }
   };
 
@@ -120,26 +509,25 @@ export default function DashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...adData, workspaceId: activeWorkspaceId }),
     }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setAds((prev) => [res.data, ...prev]);
+      return res.data;
+    } else {
+      throw new Error(apiErrorMessage(res.error));
     }
   };
 
-  const handleSaveScorecard = async (productId: string, input: any) => {
-    await fetch('/api/scores', {
-      method: 'POST',
+  const handleUpdateAd = async (adId: string, updates: any) => {
+    const res = await fetch(`/api/ads/${adId}`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        workspaceId: activeWorkspaceId,
-        productId,
-        demandScore: input.demand,
-        marginScore: input.margin,
-        sourcingScore: input.sourcing,
-        differentiationScore: input.differentiation,
-        creativeScore: input.creative,
-        riskScore: input.risk,
-      }),
-    });
+      body: JSON.stringify({ ...updates, workspaceId: activeWorkspaceId }),
+    }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
+    if (res.success) {
+      setAds((prev) => prev.map((a) => (a.id === adId ? res.data : a)));
+    }
   };
 
   const handleAddExperiment = async (expData: any) => {
@@ -148,167 +536,920 @@ export default function DashboardPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...expData, workspaceId: activeWorkspaceId }),
     }).then((r) => r.json());
+    if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setExperiments((prev) => [res.data, ...prev]);
+      return res.data;
     }
   };
 
   const handleEnqueueJob = async (jobData: any) => {
     const res = await fetch('/api/jobs', {
+      signal: AbortSignal.timeout(20000),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...jobData, workspaceId: activeWorkspaceId }),
     }).then((r) => r.json());
+    // Callers (job form, store card, product detail) show this error next to the button that triggered it.
+    if(!res.success){const message=apiErrorMessage(res.error);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
-      setJobs((prev) => [res.data, ...prev]);
+      setJobs((prev) => [res.data, ...prev.filter((j) => j.id !== res.data.id)]);
     } else {
-      throw new Error(res.error);
+      throw new Error(apiErrorMessage(res.error));
     }
   };
 
-  const tabs = [
-    { id: 'overview', label: 'Tổng quan', icon: BarChart3 },
-    { id: 'stores', label: 'Đối thủ & Store', icon: StoreIcon },
-    { id: 'products', label: 'Sản phẩm', icon: ShoppingBag },
-    { id: 'ads', label: 'Ad Intelligence', icon: Megaphone },
-    { id: 'compare', label: 'So sánh & Trends', icon: GitCompare },
-    { id: 'opportunity', label: 'Điểm cơ hội', icon: Award },
-    { id: 'profit-calc', label: 'Unit Economics', icon: Calculator },
-    { id: 'experiments', label: 'Thử nghiệm & Kết quả', icon: FlaskConical },
-    { id: 'jobs', label: 'Hàng đợi & Nguồn', icon: Activity },
-    { id: 'reports', label: 'Báo cáo & Export', icon: FileSpreadsheet },
-    { id: 'settings', label: 'Năng lực nguồn', icon: Settings },
-  ];
+  const handleReloadAfterImport = async () => {
+    const [prodsRes, adsRes] = await Promise.all([
+      fetch(`/api/products?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json()),
+      fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json()),
+    ]);
+    if (prodsRes.success) setProducts(prodsRes.data);
+    if (adsRes.success) setAds(adsRes.data);
+  };
 
+  // Deep Link helper (A1)
+  const openProductInView = (product: Product, targetTab: 'profit-calc' | 'opportunity' | 'products') => {
+    setSelectedProductId(product.id);
+    if (targetTab === 'products') {
+      setFocusedProductId(product.id);
+      if (selectedStoreFilter !== 'ALL' && product.storeId !== selectedStoreFilter) {
+        setSelectedStoreFilter('ALL');
+      }
+    }
+    setActiveTab(targetTab);
+    updateUrlParams(activeWorkspaceId, targetTab, product.id);
+  };
+
+  const handleCompareProducts = (ids: string[]) => {
+    setCompareProductIds(ids);
+    setActiveTab('compare');
+    updateUrlParams(activeWorkspaceId, 'compare', selectedProductId);
+  };
+
+  const handleLaunchExperiment = (prefill: { productId?: string; ad?: Ad }) => {
+    setExperimentPrefill({ ...prefill, nonce: Date.now() });
+    setActiveTab('experiments');
+    updateUrlParams(activeWorkspaceId, 'experiments', prefill.productId || selectedProductId);
+  };
+
+  const handleDeleteAd = async (adId: string) => {
+    const res = await fetch(`/api/ads/${adId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: activeWorkspaceId }),
+    }).then((r) => r.json());
+    if (!res.success) {
+      setMutationError(apiErrorMessage(res.error));
+      return;
+    }
+    setAds((prev) => prev.filter((a) => a.id !== adId));
+  };
+
+  const handleDeleteExperiment = async (experimentId: string) => {
+    const res = await fetch(`/api/experiments/${experimentId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: activeWorkspaceId }),
+    }).then((r) => r.json());
+    if (!res.success) {
+      setMutationError(apiErrorMessage(res.error));
+      return;
+    }
+    setExperiments((prev) => prev.filter((e) => e.id !== experimentId));
+  };
+
+  const readWorkspaceApiResponse = async (response: Response) => {
+    const raw = await response.text();
+    let parsed: any = null;
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (response.status === 401 || parsed?.error?.code === 'UNAUTHENTICATED') {
+      setNeedsLogin(true);
+    }
+    if (!response.ok || !parsed || typeof parsed !== 'object' || !parsed.success) {
+      const code = typeof parsed?.error?.code === 'string' ? parsed.error.code : undefined;
+      const fallback =
+        response.status === 504
+          ? 'Yêu cầu xử lý quá lâu (504). Vui lòng tải lại hoặc thử lại.'
+          : response.status >= 500
+            ? `Máy chủ tạm thời không phản hồi (HTTP ${response.status}). Vui lòng thử lại.`
+            : `Yêu cầu thất bại (HTTP ${response.status}).`;
+      const message = parsed?.error ? apiErrorMessage(parsed.error) : fallback;
+      const err = new Error(message) as Error & { status?: number; code?: string };
+      err.status = response.status;
+      err.code = code;
+      throw err;
+    }
+    return parsed;
+  };
+
+  const evictWorkspaceFromClient = (workspaceId: string, notice: string) => {
+    let nextId = '';
+    setWorkspaces((prev) => {
+      const remaining = prev.filter((w) => w.id !== workspaceId);
+      nextId = remaining[0]?.id || '';
+      return remaining;
+    });
+    setUser((prev) =>
+      prev
+        ? { ...prev, memberships: prev.memberships?.filter((m) => m.workspaceId !== workspaceId) }
+        : prev
+    );
+    setStores((prev) => prev.filter((s) => s.workspaceId !== workspaceId));
+    setCustomNiches((prev) => prev.filter((n) => n.workspaceId !== workspaceId));
+    setProducts((prev) => prev.filter((p) => p.workspaceId !== workspaceId));
+    setAds((prev) => prev.filter((a) => a.workspaceId !== workspaceId));
+    setExperiments((prev) => prev.filter((e) => e.workspaceId !== workspaceId));
+    setJobs((prev) => prev.filter((j) => j.workspaceId !== workspaceId));
+    setCostScenarios((prev) => prev.filter((c) => c.workspaceId !== workspaceId));
+    setScorecards((prev) => prev.filter((sc) => sc.workspaceId !== workspaceId));
+    setRankedCandidates([]);
+    setSelectedProductId(null);
+    setFocusedProductId(null);
+    setSelectedStoreFilter('ALL');
+    setCompareProductIds([]);
+    setExperimentPrefill(null);
+    setRadarLaunchIntent(null);
+    setInvalidRequestedProductId(null);
+    setEditingWorkspace(false);
+    setDeletingWorkspace(false);
+    setMutationError('');
+
+    const fallbackNextId = nextId || workspaces.find((w) => w.id !== workspaceId)?.id || '';
+    activeWorkspaceIdRef.current = fallbackNextId;
+    if (fallbackNextId) {
+      setActiveWorkspaceId(fallbackNextId);
+      updateUrlParams(fallbackNextId, activeTab, null, 'ALL');
+      setMutationNotice(notice);
+    } else {
+      setActiveWorkspaceId('');
+      setLoading(false);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    }
+  };
+
+  const handleUpdateWorkspace = async (
+    workspaceId: string,
+    updates: WorkspaceUpdateInput
+  ): Promise<Workspace> => {
+    setMutationError('');
+    let response: Response;
+    try {
+      response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+        signal: AbortSignal.timeout(30000),
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'TimeoutError'
+          ? 'Yêu cầu cập nhật vượt quá thời gian chờ. Vui lòng thử lại.'
+          : 'Không thể kết nối máy chủ khi cập nhật workspace.';
+      setMutationError(msg);
+      throw new Error(msg);
+    }
+    try {
+      const res = await readWorkspaceApiResponse(response);
+      setWorkspaces((prev) => prev.map((w) => (w.id === workspaceId ? res.data : w)));
+      setMutationNotice(`Đã cập nhật workspace "${res.data.name}".`);
+      return res.data;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể cập nhật workspace.';
+      setMutationError(msg);
+      throw err;
+    }
+  };
+
+  const handleDeleteWorkspace = async (workspaceId: string, confirmName: string): Promise<void> => {
+    setMutationError('');
+    let response: Response;
+    try {
+      response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+        signal: AbortSignal.timeout(30000),
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmName }),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'TimeoutError'
+          ? 'Yêu cầu xóa vượt quá thời gian chờ. Hãy thử lại hoặc tải lại trang để kiểm tra kết quả.'
+          : 'Không thể kết nối máy chủ khi xóa workspace.';
+      throw new Error(msg);
+    }
+    try {
+      const res = await readWorkspaceApiResponse(response);
+      const counts = res.data?.deletedCounts || {};
+      const totalDeleted = Object.values(counts).reduce<number>((sum, n) => sum + (Number(n) || 0), 0);
+      const deletedName = res.data?.name || confirmName;
+      evictWorkspaceFromClient(
+        workspaceId,
+        `Đã xóa workspace "${deletedName}"${totalDeleted > 0 ? ` cùng ${totalDeleted.toLocaleString('en-US')} bản ghi dữ liệu` : ''}.`
+      );
+    } catch (err) {
+      const typed = err as Error & { status?: number; code?: string };
+      if (typed.status === 404 || typed.code === 'WORKSPACE_NOT_FOUND') {
+        evictWorkspaceFromClient(
+          workspaceId,
+          `Workspace "${confirmName}" đã được xóa trước đó và đã được gỡ khỏi danh sách.`
+        );
+        return;
+      }
+      throw err;
+    }
+  };
+
+  // Navigation Groups for Left Sidebar (E1)
+  const SECTION_ICONS: Record<string, NavGroup['items'][number]['icon']> = {
+    overview: BarChart3,
+    'niche-radar': Flame,
+    catalog: ShoppingBag,
+    competitors: StoreIcon,
+    analysis: Award,
+    reports: FileSpreadsheet,
+    settings: Settings,
+  };
+  const rankedProductsCount = currentProducts.filter(
+    (p) => p.salesRank != null || p.trendingRank != null || (p.observations || []).some((o) => o.salesRank != null || o.trendingRank != null)
+  ).length;
+  const SECTION_BADGES: Record<string, number | string | undefined> = {
+    'niche-radar': rankedProductsCount > 0 ? rankedProductsCount : undefined,
+    catalog: currentProducts.length > 0 ? currentProducts.length.toLocaleString('en-US') : undefined,
+    competitors: currentStores.length > 0 ? currentStores.length : undefined,
+  };
+  const GROUP_ORDER = ['Quy trình nghiên cứu', 'Chốt kèo & Báo cáo', 'Hệ thống'] as const;
+  const navGroups: NavGroup[] = GROUP_ORDER.map((groupTitle) => ({
+    title: groupTitle,
+    items: SECTIONS.filter((sec) => sec.group === groupTitle).map((sec) => ({
+      section: sec.id,
+      id: sec.tabs[0].id,
+      label: sec.label,
+      icon: SECTION_ICONS[sec.id],
+      badge: SECTION_BADGES[sec.id],
+    })),
+  }));
+  const activeSection = sectionOfTab(activeTab);
+  const goToTab = (tab: string) => {
+    setActiveTab(tab);
+    updateUrlParams(activeWorkspaceId, tab, selectedProductId);
+  };
+  const openRadarWithIntent = (intent: Omit<NicheRadarLaunchIntent, 'nonce'>) => {
+    setRadarLaunchIntent({ ...intent, nonce: Date.now() });
+    setActiveTab('niche-radar');
+    updateUrlParams(activeWorkspaceId, 'niche-radar', selectedProductId);
+  };
+
+  if(needsLogin)return <LoginView/>;
+  if(loadError)return (
+    <main className="min-h-screen flex items-center justify-center p-8 bg-[#f3f5f9]">
+      <div className="crh-card max-w-md w-full p-7 text-center space-y-4">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 font-bold text-lg">!</div>
+        <p role="alert" className="text-sm font-semibold text-slate-800">{loadError}</p>
+        <button onClick={()=>window.location.reload()} className="crh-btn-primary px-5 py-2.5 text-xs">Thử lại</button>
+      </div>
+    </main>
+  );
+  if (user && !loading && workspaces.length === 0 && user.role === 'viewer') {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-8 bg-[#f3f5f9]">
+        <div className="crh-card max-w-md w-full p-7 text-center space-y-4">
+          <h1 className="text-base font-extrabold text-slate-900">Chưa có workspace nào được cấp quyền</h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Tài khoản của bạn ở chế độ chỉ xem và hiện chưa thuộc workspace nào. Hãy liên hệ quản trị viên để được thêm vào dự án.
+          </p>
+          <button
+            type="button"
+            onClick={async () => {
+              await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+              window.location.reload();
+            }}
+            className="crh-btn-secondary px-5 py-2.5 text-xs"
+          >
+            Đăng xuất
+          </button>
+        </div>
+      </main>
+    );
+  }
+  if(user&&!loading&&(workspaces.length===0||creatingWorkspace))return <CreateWorkspaceView onCancel={workspaces.length?()=>setCreatingWorkspace(false):undefined}/>;
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white space-y-3">
-        <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
-        <p className="text-sm font-semibold text-slate-300">Đang khởi tạo Commerce Research Hub...</p>
+      <div className="min-h-screen bg-obsidian-950 flex flex-col items-center justify-center text-white space-y-5 relative overflow-hidden">
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,_rgba(20,184,166,0.14),_transparent_55%)]" />
+        <div className="relative">
+          <img
+            src="/images/brand-mark.png"
+            alt="CRH"
+            className="w-14 h-14 rounded-2xl border border-teal-400/30 shadow-crh-glow object-cover"
+          />
+          <span className="absolute -inset-1 rounded-2xl border border-teal-400/40 crh-pulse-ring" aria-hidden />
+        </div>
+        <div className="text-center space-y-1">
+          <p className="font-mono text-xs font-bold tracking-[0.18em] text-teal-300 uppercase">
+            COMMERCE RESEARCH HUB
+          </p>
+          <p className="text-xs text-slate-400">
+            Đang tải dữ liệu workspace...
+          </p>
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      <Header
-        workspaces={workspaces}
-        activeWorkspaceId={activeWorkspaceId}
-        onSelectWorkspace={setActiveWorkspaceId}
-      />
+  const activeTabMeta = activeSection.tabs.find((t) => t.id === activeTab);
 
-      {/* Secondary Navigation Bar / Tabs */}
-      <nav aria-label="Điều hướng chính" className="bg-white border-b border-slate-200/90 sticky top-16 z-30 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex space-x-1 overflow-x-auto py-2 no-scrollbar">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                    isActive
-                      ? 'bg-teal-50 text-teal-800 shadow-sm border border-teal-200/80 font-bold'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-teal-600' : 'text-slate-400'}`} />
-                  {tab.label}
-                </button>
-              );
-            })}
+  return (
+    <div className="min-h-screen flex bg-[var(--crh-canvas)] text-slate-900">
+      {/* Desktop Obsidian Command Sidebar */}
+      <aside
+        aria-label="Thanh điều hướng chính"
+        className="hidden lg:flex flex-col justify-between w-64 shrink-0 bg-obsidian-900 text-slate-300 border-r border-slate-800/90 sticky top-0 h-screen overflow-y-auto crh-dark-scroll"
+      >
+        <div>
+          {/* Brand Lockup */}
+          <div className="h-16 px-4 flex items-center gap-3 border-b border-white/[0.07]">
+            <img
+              src="/images/brand-mark.png"
+              alt="Commerce Research Hub"
+              className="w-9 h-9 shrink-0 rounded-xl border border-teal-400/25 shadow-crh-glow object-cover"
+            />
+            <div className="min-w-0">
+              <div className="font-extrabold text-[13px] text-white tracking-tight truncate leading-none">
+                COMMERCE HUB
+              </div>
+              <div className="mt-1 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" aria-hidden />
+                <span className="font-mono text-[10px] font-semibold text-teal-300/90 uppercase tracking-wider truncate">
+                  Intelligence OS
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Navigation */}
+          <div className="py-5 px-3 space-y-5">
+            {navGroups.map((group) => (
+              <div key={group.title} className="space-y-1">
+                <div className="px-3 pb-1.5 text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-slate-500">
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeSection.id === item.section;
+                  return (
+                    <button
+                      aria-current={isActive ? 'page' : undefined}
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        updateUrlParams(activeWorkspaceId, item.id, selectedProductId);
+                      }}
+                      className={`group relative w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-[background-color,color,border-color] duration-150 ${
+                        isActive
+                          ? 'bg-gradient-to-r from-teal-500/20 via-teal-500/10 to-transparent text-white border border-teal-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04] border border-transparent'
+                      }`}
+                    >
+                      {isActive && (
+                        <span
+                          aria-hidden
+                          className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-teal-400 shadow-[0_0_10px_rgba(45,212,191,0.8)]"
+                        />
+                      )}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            isActive ? 'text-teal-300' : 'text-slate-500 group-hover:text-slate-300'
+                          }`}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </div>
+                      {item.badge !== undefined && (
+                        <span
+                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                            isActive
+                              ? 'bg-teal-400/20 text-teal-200 border border-teal-400/30'
+                              : 'bg-white/[0.06] text-slate-400'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
-      </nav>
 
-      {/* Main Content Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === 'overview' && (
-          <OverviewView
-            stores={currentStores}
-            products={currentProducts}
-            ads={currentAds}
-            experiments={currentExperiments}
-            onNavigateTab={setActiveTab}
-          />
-        )}
-
-        {activeTab === 'stores' && (
-          <StoresView stores={currentStores} onAddStore={handleAddStore} />
-        )}
-
-        {activeTab === 'products' && (
-          <ProductsView
-            products={currentProducts}
-            onUpdateWorkflowState={handleUpdateWorkflowState}
-            onSelectForProfitCalc={(p) => {
-              setSelectedProduct(p);
-              setActiveTab('profit-calc');
-            }}
-            onSelectForScoring={(p) => {
-              setSelectedProduct(p);
-              setActiveTab('opportunity');
-            }}
-          />
-        )}
-
-        {activeTab === 'ads' && <AdsView ads={currentAds} onAddAd={handleAddAd} />}
-
-        {activeTab === 'compare' && <CompareView products={currentProducts} ads={currentAds} />}
-
-        {activeTab === 'opportunity' && (
-          <OpportunityView
-            products={currentProducts}
-            selectedProduct={selectedProduct}
-            onSelectProduct={setSelectedProduct}
-            onSaveScorecard={handleSaveScorecard}
-          />
-        )}
-
-        {activeTab === 'profit-calc' && (
-          <ProfitCalcView
-            products={currentProducts}
-            selectedProduct={selectedProduct}
-            onSelectProduct={setSelectedProduct}
-          />
-        )}
-
-        {activeTab === 'experiments' && (
-          <ExperimentsView
-            experiments={currentExperiments}
-            products={currentProducts}
-            onAddExperiment={handleAddExperiment}
-            onUpdateExperiment={async () => {}}
-          />
-        )}
-
-        {activeTab === 'jobs' && (
-          <JobsView jobs={currentJobs} onEnqueueJob={handleEnqueueJob} />
-        )}
-
-        {activeTab === 'reports' && (
-          <ReportsView
-            products={currentProducts}
-            ads={currentAds}
-            stores={currentStores}
-          />
-        )}
-
-        {activeTab === 'settings' && <SettingsView />}
-      </main>
-
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>Commerce Research Hub v1.0 · Bản quyền nội bộ doanh nghiệp</span>
-          <span className="font-mono text-[11px] text-slate-400">
-            Node.js v26 · Next.js 15 · Apple Silicon M-series optimized
-          </span>
+        {/* Bottom Live Crawler Telemetry Dock */}
+        <div className="p-3 pb-14 border-t border-white/[0.07]">
+          <button
+            type="button"
+            onClick={() => goToTab('jobs')}
+            className="w-full text-left p-3.5 rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-teal-400/30 transition-[background-color,border-color] duration-150"
+          >
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-200">
+              <span>Unified Crawler</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="relative flex h-2 w-2" aria-hidden>
+                  {workerHealth?.online && (
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 crh-pulse-ring" />
+                  )}
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      workerHealth?.online ? 'bg-emerald-400' : 'bg-slate-500'
+                    }`}
+                  />
+                </span>
+                <span className={`font-mono text-[10px] ${workerHealth?.online ? 'text-emerald-300' : 'text-slate-400'}`}>
+                  {workerHealth?.online ? 'ONLINE' : 'SẴN SÀNG'}
+                </span>
+              </span>
+            </div>
+            <p className="mt-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
+              {runningJobsCount} đang chạy · {currentJobs.length} tổng job
+            </p>
+          </button>
         </div>
-      </footer>
+      </aside>
+
+      {/* Mobile Navigation Drawer Overlay */}
+      {mobileMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu điều hướng di động"
+          className="fixed inset-0 z-50 lg:hidden flex bg-obsidian-950/75 backdrop-blur-sm"
+        >
+          <div className="w-72 bg-obsidian-900 text-slate-200 h-full p-4 overflow-y-auto flex flex-col justify-between shadow-2xl border-r border-slate-800">
+            <div className="space-y-6">
+              <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/images/brand-mark.png"
+                    alt="CRH"
+                    className="w-8 h-8 rounded-lg border border-teal-400/25 object-cover"
+                  />
+                  <span className="font-bold text-sm text-white">Điều hướng CRH</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {navGroups.map((group) => (
+                <div key={group.title} className="space-y-1">
+                  <div className="px-3 pb-1 text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-slate-500">
+                    {group.title}
+                  </div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeSection.id === item.section;
+                    return (
+                      <button
+                        aria-current={isActive ? 'page' : undefined}
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          updateUrlParams(activeWorkspaceId, item.id, selectedProductId);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold ${
+                          isActive
+                            ? 'bg-teal-500/20 text-white border border-teal-400/30'
+                            : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Icon className={`w-4 h-4 ${isActive ? 'text-teal-300' : 'text-slate-500'}`} />
+                          <span>{item.label}</span>
+                        </div>
+                        {item.badge !== undefined && (
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-white/10 text-slate-200">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
+        </div>
+      )}
+
+      {/* Right Column: Sticky Header + Main Canvas + Footer */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <Header
+          userName={user?.name || ""}
+          userRole={user?.role || ""}
+          onCreateWorkspace={()=>setCreatingWorkspace(true)}
+          onEditWorkspace={()=>setEditingWorkspace(true)}
+          isWorkspaceAdmin={isWorkspaceAdmin}
+          onLogout={async()=>{await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});window.location.reload();}}
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          onSelectWorkspace={handleSelectWorkspace}
+          mobileMenuOpen={mobileMenuOpen}
+          onToggleMobileMenu={() => setMobileMenuOpen(!mobileMenuOpen)}
+          sectionLabel={activeSection.label}
+          tabLabel={activeTabMeta?.label}
+          crawlProgress={{ active: runningJobsCount, total: currentJobs.length, succeeded: succeededJobsCount }}
+          onOpenJobs={() => goToTab('jobs')}
+        />
+
+        {mutationNotice && (
+          <div
+            role="status"
+            className="mx-4 sm:mx-6 lg:mx-8 mt-4 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 shadow-xs"
+          >
+            <span>{mutationNotice}</span>
+            <button
+              type="button"
+              onClick={() => setMutationNotice('')}
+              aria-label="Đóng thông báo"
+              className="ml-4 px-2 py-0.5 rounded-lg hover:bg-emerald-100 text-emerald-700"
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {mutationError&&<div role="alert" className="mx-4 sm:mx-6 lg:mx-8 mt-4 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800 shadow-xs"><span>{mutationError}</span><button onClick={()=>setMutationError('')} aria-label="Đóng thông báo" className="ml-4 px-2 py-0.5 rounded-lg hover:bg-rose-100 text-rose-700">×</button></div>}
+
+        {/* Main Content Area */}
+        <main className="flex-1 w-full max-w-[1480px] mx-auto min-w-0 p-4 sm:p-6 lg:p-8">
+          {activeSection.tabs.length > 1 && (
+            <SectionTabs label={activeSection.label} tabs={[...activeSection.tabs]} active={activeTab} onSelect={goToTab} />
+          )}
+          <div key={activeTab} className="crh-view-enter">
+          {activeTab === 'overview' && (
+            <CompetitorDashboard
+              workspace={currentWorkspace}
+              products={currentProducts}
+              stores={currentStores}
+              ads={currentAds}
+              experiments={currentExperiments}
+              customNiches={currentNiches}
+              isAdmin={canManageCollection}
+              onNavigate={goToTab}
+              onOpenNicheHunter={() => openRadarWithIntent({ openHunter: true })}
+              onOpenRadarFiltered={(opts) => openRadarWithIntent(opts)}
+              onOpenProduct={(product) => openProductInView(product, 'products')}
+              onStoreCreated={(st) => setStores((prev) => [st, ...prev.filter((x) => x.id !== st.id)])}
+              onJobEnqueued={(j) => setJobs((prev) => [j, ...prev.filter((x) => x.id !== j.id)])}
+            />
+          )}
+          {activeTab === 'niche-radar' && (
+            <NicheRadarView
+              workspaceId={activeWorkspaceId}
+              workspaceName={currentWorkspace?.name}
+              defaultMarket={currentWorkspace?.targetMarket || 'US'}
+              products={currentProducts}
+              stores={currentStores}
+              ads={currentAds}
+              experiments={currentExperiments}
+              customNiches={currentNiches}
+              launchIntent={radarLaunchIntent}
+              onLaunchIntentConsumed={() => setRadarLaunchIntent(null)}
+              onNicheIngested={async (res) => {
+                setCustomNiches((prev) => [res.niche, ...prev.filter((n) => n.id !== res.niche.id)]);
+                const changedStores = [...(res.createdStores || []), ...((res as any).updatedStores || [])];
+                if (changedStores.length) {
+                  setStores((prev) => {
+                    const ids = new Set(changedStores.map((s: any) => s.id));
+                    return [...changedStores, ...prev.filter((s) => !ids.has(s.id))];
+                  });
+                }
+                if (res.enqueuedJobs?.length) {
+                  setJobs((prev) => {
+                    const ids = new Set(res.enqueuedJobs.map((j: any) => j.id));
+                    return [...res.enqueuedJobs, ...prev.filter((j) => !ids.has(j.id))];
+                  });
+                }
+                if (res.savedAdsCount > 0) {
+                  const adsRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json());
+                  if (adsRes.success) setAds(adsRes.data);
+                }
+              }}
+              onDeleteNiche={async (nicheId) => {
+                const res = await fetch(`/api/niches/${nicheId}`, {
+                  method: 'DELETE',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ workspaceId: activeWorkspaceId }),
+                }).then((r) => r.json());
+                if (!res.success) {
+                  setMutationError(apiErrorMessage(res.error));
+                  return;
+                }
+                setCustomNiches((prev) => prev.filter((n) => n.id !== nicheId));
+              }}
+              onUpdateNiche={async (nicheId, updates) => {
+                const res = await fetch(`/api/niches/${nicheId}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ ...updates, workspaceId: activeWorkspaceId }),
+                }).then((r) => r.json());
+                if (!res.success) {
+                  setMutationError(apiErrorMessage(res.error));
+                  return null;
+                }
+                setCustomNiches((prev) => prev.map((n) => (n.id === nicheId ? res.data : n)));
+                return res.data;
+              }}
+              onRanksRefreshed={async () => {
+                const response = await fetch(`/api/products?workspaceId=${encodeURIComponent(activeWorkspaceId)}`);
+                const prodRes = await response.json().catch(() => null);
+                if (!response.ok || !prodRes?.success) {
+                  throw new Error(apiErrorMessage(prodRes?.error) || 'Không thể tải lại danh sách sản phẩm sau khi chụp R/TR.');
+                }
+                setProducts(prodRes.data);
+              }}
+              onRecordRankSnapshots={handleRecordRankSnapshots}
+              onUpdateProductNiche={async (productId, niche) => {
+                const res = await fetch(`/api/products/${productId}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ niche, workspaceId: activeWorkspaceId }),
+                }).then((r) => r.json());
+                if (!res.success) {
+                  const message = apiErrorMessage(res.error);
+                  setMutationError(message);
+                  throw new Error(message);
+                }
+                setProducts((prev) => prev.map((p) => (p.id === productId ? res.data : p)));
+                return res.data;
+              }}
+              onOpenProduct={(p) => openProductInView(p, 'products')}
+              onSelectForProfitCalc={(p) => openProductInView(p, 'profit-calc')}
+              onSelectForScoring={(p) => openProductInView(p, 'opportunity')}
+              onLaunchExperiment={(p) => handleLaunchExperiment({ productId: p.id })}
+              onNavigateTab={goToTab}
+            />
+          )}
+
+          {activeTab === 'stores' && (
+            <StoresView
+              stores={currentStores}
+              workspaceId={activeWorkspaceId}
+              isAdmin={canManageCollection}
+              defaultMarket={currentWorkspace?.targetMarket || 'US'}
+              defaultCurrency={currentWorkspace?.reportingCurrency || 'USD'}
+              onAddStore={handleAddStore}
+              onStoreCreated={(st) => setStores((prev) => [st, ...prev.filter((x) => x.id !== st.id)])}
+              onJobEnqueued={(j) => setJobs((prev) => [j, ...prev.filter((x) => x.id !== j.id)])}
+              onOpenJobs={() => goToTab('jobs')}
+              onViewStoreProducts={(store) => {
+                setSelectedStoreFilter(store.id);
+                setActiveTab('products');
+                updateUrlParams(activeWorkspaceId, 'products', selectedProductId, store.id);
+              }}
+              onInspectGoogleAdvertiser={(store) => {
+                setAdvertiserIntelIntent({
+                  query: store.domain,
+                  country: store.targetMarkets?.[0] || currentWorkspace?.targetMarket || 'US',
+                  nonce: Date.now(),
+                });
+                goToTab('ads');
+              }}
+              jobs={currentJobs}
+              productCountByStore={currentProducts.reduce<Record<string, number>>((acc, p) => { if (p.storeId) acc[p.storeId] = (acc[p.storeId] || 0) + 1; return acc; }, {})}
+              onToggleOwnStore={async (store) => {
+                const res = await fetch(`/api/stores/${store.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId: activeWorkspaceId, isOwnStore: !store.isOwnStore }) }).then((r) => r.json());
+                if (!res.success) { setMutationError(apiErrorMessage(res.error)); return; }
+                setStores((prev) => prev.map((st) => (st.id === store.id ? res.data : st)));
+              }}
+              onCrawlStore={(store) => handleEnqueueJob({ targetUrl: store.url, kind: 'store_check', market: store.targetMarkets?.[0] || currentWorkspace?.targetMarket || 'US', storeId: store.id })}
+            />
+          )}
+
+          {activeTab === 'products' && (
+            <ProductsView
+              products={currentProducts}
+              stores={currentStores}
+              ads={currentAds}
+              experiments={currentExperiments}
+              defaultMarket={currentWorkspace?.targetMarket || 'US'}
+              defaultCurrency={currentWorkspace?.reportingCurrency || 'USD'}
+              onAddProduct={handleAddProduct}
+              onUpdateWorkflowState={handleUpdateWorkflowState}
+              onAddObservation={handleAddObservation}
+              onSelectForProfitCalc={(p) => openProductInView(p, 'profit-calc')}
+              onSelectForScoring={(p) => openProductInView(p, 'opportunity')}
+              onRefreshPrice={(p) => handleEnqueueJob({ targetUrl: p.url, kind: 'price_refresh', market: p.market, productId: p.id })}
+              onCompareProducts={handleCompareProducts}
+              onLaunchExperiment={(p) => handleLaunchExperiment({ productId: p.id })}
+              onOpenAds={() => goToTab('ads')}
+              focusedProductId={focusedProductId}
+              onFocusedProductConsumed={() => setFocusedProductId(null)}
+              selectedStoreId={selectedStoreFilter}
+              onSelectStoreId={setSelectedStoreFilter}
+              onUpdateProduct={async (productId, updates) => {
+                const res = await fetch(`/api/products/${productId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...updates, workspaceId: activeWorkspaceId }) }).then((r) => r.json());
+                if (!res.success) { const message = apiErrorMessage(res.error); setMutationError(message); throw new Error(message); }
+                setProducts((prev) => prev.map((p) => (p.id === productId ? res.data : p)));
+                return res.data;
+              }}
+              onDeleteProduct={async (productId) => {
+                const res = await fetch(`/api/products/${productId}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId: activeWorkspaceId }) }).then((r) => r.json());
+                if (!res.success) { const message = apiErrorMessage(res.error); setMutationError(message); throw new Error(message); }
+                setProducts((prev) => prev.filter((p) => p.id !== productId));
+                setScorecards((prev) => prev.filter((sc) => sc.productId !== productId));
+                setCostScenarios((prev) => prev.filter((c) => c.productId !== productId));
+                if (selectedProductId === productId) setSelectedProductId(null);
+              }}
+            />
+          )}
+
+          {activeTab === 'ads' && (
+            <AdsView
+              workspaceId={activeWorkspaceId}
+              ads={currentAds}
+              products={currentProducts}
+              stores={currentStores}
+              defaultMarket={currentWorkspace?.targetMarket || 'US'}
+              onAddAd={handleAddAd}
+              onUpdateAd={handleUpdateAd}
+              onDeleteAd={handleDeleteAd}
+              onAdsRefreshed={(nextAds) =>
+                setAds((prev) => [...prev.filter((a) => a.workspaceId !== activeWorkspaceId), ...nextAds])
+              }
+              onLaunchExperimentFromAd={(ad) => handleLaunchExperiment({ ad, productId: ad.productId })}
+              initialAdvertiserIntel={advertiserIntelIntent}
+              onQuickAddSisterStore={async (domain, country) => {
+                const cleanDom = domain.trim().toLowerCase().replace(/^www\./, '');
+                const name = cleanDom.split('.')[0]?.replace(/^\w/, (c) => c.toUpperCase()) || cleanDom;
+                const url = `https://${cleanDom}`;
+                const created = await fetch('/api/stores', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    workspaceId: activeWorkspaceId,
+                    name,
+                    domain: cleanDom,
+                    url,
+                    targetMarkets: [country || currentWorkspace?.targetMarket || 'US'],
+                  }),
+                }).then((r) => r.json());
+                if (created?.success && created.data) {
+                  setStores((prev) => [created.data, ...prev.filter((x) => x.id !== created.data.id)]);
+                  if (canManageCollection) {
+                    await fetch('/api/system/collection', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ host: cleanDom }),
+                    }).catch(() => {});
+                  }
+                  await handleEnqueueJob({
+                    targetUrl: url,
+                    kind: 'store_check',
+                    market: country || currentWorkspace?.targetMarket || 'US',
+                    storeId: created.data.id,
+                  });
+                }
+              }}
+            />
+          )}
+
+          {activeTab === 'compare' && (
+            <CompareView products={currentProducts} ads={currentAds} initialSelectedIds={compareProductIds} />
+          )}
+
+          {activeTab === 'opportunity' && (
+            <OpportunityView
+              products={currentProducts}
+              ads={currentAds}
+              costScenarios={currentCostScenarios}
+              selectedProduct={selectedProduct}
+              scorecard={currentScorecard}
+              onSelectProduct={(p) => {
+                setSelectedProductId(p.id);
+                updateUrlParams(activeWorkspaceId, 'opportunity', p.id);
+              }}
+              onSaveScorecard={handleSaveScorecard}
+              onNavigateTab={goToTab}
+            />
+          )}
+
+          {activeTab === 'profit-calc' && (
+            <ProfitCalcView
+              products={currentProducts}
+              selectedProduct={selectedProduct}
+              invalidProductId={invalidRequestedProductId}
+              costScenarios={currentCostScenarios}
+              onSelectProduct={(p) => {
+                setSelectedProductId(p.id);
+                updateUrlParams(activeWorkspaceId, 'profit-calc', p.id);
+              }}
+              onSaveCostScenario={handleSaveCostScenario}
+              onNavigateTab={goToTab}
+            />
+          )}
+
+          {activeTab === 'experiments' && (
+            <ExperimentsView
+              workspaceId={activeWorkspaceId}
+              isAdmin={canManageCollection}
+              experiments={currentExperiments}
+              products={currentProducts}
+              ads={currentAds}
+              costScenarios={currentCostScenarios as any}
+              defaultMarket={currentWorkspace?.targetMarket || 'US'}
+              defaultCurrency={currentWorkspace?.reportingCurrency || 'USD'}
+              prefill={experimentPrefill}
+              onPrefillConsumed={() => setExperimentPrefill(null)}
+              onAddExperiment={handleAddExperiment}
+              onUpdateExperiment={async(id,updates)=>{
+                const response=await fetch(`/api/experiments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...updates,workspaceId:activeWorkspaceId})});
+                const result=await response.json();if(!response.ok){setMutationError(apiErrorMessage(result.error));throw new Error(apiErrorMessage(result.error));}
+                setExperiments(previous=>previous.map(record=>record.id===id?result.data:record));
+              }}
+              onDeleteExperiment={handleDeleteExperiment}
+              onExperimentsSynced={(nextExps) =>
+                setExperiments((prev) => [...prev.filter((e) => e.workspaceId !== activeWorkspaceId), ...nextExps])
+              }
+            />
+          )}
+
+          {activeTab === 'jobs' && (
+            <JobsView workerHealth={workerHealth} jobs={currentJobs} workspaceId={activeWorkspaceId} defaultMarket={currentWorkspace?.targetMarket || 'US'} isAdmin={user?.role === 'admin'} onEnqueueJob={handleEnqueueJob} />
+          )}
+
+          {activeTab === 'reports' && (
+            <ReportsView
+              workspaceId={activeWorkspaceId}
+              products={currentProducts}
+              ads={currentAds}
+              stores={currentStores}
+              customNiches={currentNiches}
+              rankedCandidates={rankedCandidates}
+              onImportSuccess={handleReloadAfterImport}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              workspaceId={activeWorkspaceId}
+              workspace={currentWorkspace}
+              workspaceSummary={workspaceSummary}
+              userRole={user?.role || ''}
+              isAdmin={isWorkspaceAdmin}
+              onNavigateTab={goToTab}
+              onUpdateWorkspace={handleUpdateWorkspace}
+              onRequestDeleteWorkspace={() => setDeletingWorkspace(true)}
+            />
+          )}
+          </div>
+        </main>
+
+        <WorkspaceEditModal
+          open={editingWorkspace}
+          onClose={() => setEditingWorkspace(false)}
+          workspace={currentWorkspace}
+          isAdmin={isWorkspaceAdmin}
+          onSave={handleUpdateWorkspace}
+          onSwitchToDelete={() => {
+            setEditingWorkspace(false);
+            setDeletingWorkspace(true);
+          }}
+        />
+
+        <WorkspaceDeleteModal
+          open={deletingWorkspace}
+          onClose={() => setDeletingWorkspace(false)}
+          workspace={currentWorkspace}
+          summary={workspaceSummary}
+          onConfirmDelete={handleDeleteWorkspace}
+          onNavigateToExport={() => goToTab('reports')}
+        />
+
+        {/* Clean Global Footer */}
+        <footer className="bg-white/75 backdrop-blur-sm border-t border-slate-200/80 py-3.5 text-[11px] text-slate-500 mt-auto">
+          <div className="max-w-[1480px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <span className="font-medium text-slate-600">Commerce Research Hub v1.0 · Bản quyền nội bộ doanh nghiệp</span>
+            <span className="font-mono text-[10px] text-slate-400">Dữ liệu được quản lý theo quyền truy cập workspace</span>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }
-

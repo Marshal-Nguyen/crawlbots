@@ -1,73 +1,96 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: crh-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: commerce_research_hub
-      POSTGRES_USER: crh_user
-      POSTGRES_PASSWORD: crh_secure_password_dev
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      POSTGRES_DB: ${POSTGRES_DB:-commerce_research_hub}
+      POSTGRES_USER: ${POSTGRES_USER:-crh}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong database password}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U crh_user -d commerce_research_hub"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
-      timeout: 5s
-      retries: 5
-
+      timeout: 3s
+      retries: 20
   redis:
     image: redis:7-alpine
-    container_name: crh-redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  dashboard:
-    build:
-      context: .
-      dockerfile: infra/Dockerfile.dashboard
-    container_name: crh-dashboard
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    ports:
-      - "3000:3000"
+    user: redis
     environment:
-      NODE_ENV: production
-      PORT: 3000
-      DATABASE_URL: postgres://crh_user:crh_secure_password_dev@postgres:5432/commerce_research_hub
-      REDIS_URL: redis://redis:6379
-      APP_BASE_URL: http://localhost:3000
-
-  worker:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set a strong Redis password}
+    command: ["/bin/sh", "-ec", "umask 077; printf 'appendonly yes\nmaxmemory-policy noeviction\nrequirepass %s\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf; exec redis-server /tmp/redis.conf"]
+    volumes: ["redis_data:/data"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: crh-worker:${CRH_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: infra/Dockerfile.worker
-    container_name: crh-worker
-    restart: unless-stopped
+    command: ["node", "packages/db/node_modules/tsx/dist/cli.mjs", "packages/db/src/cli.ts", "migrate"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set database URL}
+    networks: [data]
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      postgres: {condition: service_healthy}
+    restart: "no"
+  dashboard:
+    image: crh-dashboard:${CRH_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.dashboard
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    env_file: .env.production
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://crh_user:crh_secure_password_dev@postgres:5432/commerce_research_hub
-      REDIS_URL: redis://redis:6379
-
+      PORT: 3000
+    networks: [data,edge]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+  worker:
+    image: crh-worker:${CRH_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.worker
+    restart: unless-stopped
+    env_file: .env.production
+    networks: [data,edge]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_HOST: ${APP_HOST:?Set production hostname}
+    ports: ["80:80", "443:443"]
+    volumes: ["./infra/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    networks: [edge]
+    depends_on:
+      dashboard: {condition: service_healthy}
+networks:
+  data: {internal: true}
+  edge: {}
 volumes:
   postgres_data:
   redis_data:
-
+  caddy_data:
+  caddy_config:

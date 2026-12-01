@@ -1,8 +1,10 @@
+import { withApi, preflight, currentUser } from '../../../lib/auth';
+import { apiError } from '../../../lib/api-error';
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { ProductSchema } from '@crh/shared';
 
-export async function GET(req: Request) {
+async function GETHandler(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const workspaceId = searchParams.get('workspaceId') || undefined;
@@ -13,21 +15,31 @@ export async function GET(req: Request) {
     const products = await dbRepository.getProducts(workspaceId, { market, category, search });
     return NextResponse.json({ success: true, data: products });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    if (err instanceof SyntaxError) return apiError('INVALID_JSON', 'JSON không hợp lệ.', 400);
+    return apiError('INTERNAL_ERROR', 'Không thể xử lý yêu cầu. Vui lòng thử lại.', 500);
   }
 }
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   try {
     const body = await req.json();
-    const parsed = ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse(body);
+    if (!await dbRepository.getWorkspaceById(body.workspaceId)) return apiError('WORKSPACE_NOT_FOUND', 'Workspace không tồn tại.', 404);
+    const parsed = ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse({...body,observations:[],dataMode:currentUser().sessionKind==='extension'?'observed':'user_entered'});
     if (!parsed.success) {
-      return NextResponse.json({ success: false, error: parsed.error.format() }, { status: 400 });
+      return apiError('VALIDATION_ERROR', parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; '), 400);
     }
-    const product = await dbRepository.createProduct(parsed.data);
+    if (parsed.data.storeId && !await dbRepository.getStoreById(parsed.data.storeId, parsed.data.workspaceId)) return apiError('STORE_WORKSPACE_MISMATCH', 'Store không thuộc workspace.', 403);
+    const product = await dbRepository.createProduct(parsed.data,currentUser().sessionKind==='extension'?'extension':'manual',currentUser().name);
     return NextResponse.json({ success: true, data: product }, { status: 201 });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    if (err instanceof SyntaxError) return apiError('INVALID_JSON', 'JSON không hợp lệ.', 400);
+    return apiError('INTERNAL_ERROR', 'Không thể xử lý yêu cầu. Vui lòng thử lại.', 500);
   }
 }
 
+
+export const GET = withApi(GETHandler, { workspace: true });
+
+export const POST = withApi(POSTHandler, { workspace: true });
+
+export const OPTIONS = preflight;

@@ -1,0 +1,13 @@
+import {execFileSync} from 'node:child_process';
+import {writeFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const container='crh-production-check-postgres-1';
+const dump=execFileSync('docker',['exec',container,'pg_dump','-Fc','-U','crh_test','crh_acceptance'],{maxBuffer:128*1024*1024});
+writeFileSync('.test-artifacts/postgres-backup.dump',dump,{mode:0o600});
+const database=`crh_restore_${Date.now()}`;
+execFileSync('docker',['exec',container,'createdb','-U','crh_test',database]);
+execFileSync('docker',['exec','-i',container,'pg_restore','--no-owner','-U','crh_test','-d',database],{input:dump});
+const count=db=>execFileSync('docker',['exec',container,'psql','-U','crh_test','-d',db,'-Atc','SELECT count(*) FROM crh_records'],{encoding:'utf8'}).trim();
+assert.equal(count('crh_acceptance'),count(database));
+writeFileSync('.test-artifacts/postgres-restore.json',JSON.stringify({database,recordCountsMatch:true,testedAt:new Date().toISOString()},null,2));
+console.log('Real pg_dump/pg_restore verified against a separate database.');

@@ -1,0 +1,7 @@
+import { getSql } from '@crh/db';
+import { withApi,currentUser } from '../../../../lib/auth';
+import { beginShopifyOAuth } from '../../../../lib/shopify';
+import { apiError } from '../../../../lib/api-error';
+export const GET=withApi(async(req)=>{const workspaceId=new URL(req.url).searchParams.get('workspaceId')!;const [connection]=await getSql()`SELECT account,scopes,last_success_at,error_code,sync_phase,sync_cursor FROM crh_connections WHERE workspace_id=${workspaceId} AND source='shopify'`;return Response.json({success:true,data:connection?{...connection,status:connection.error_code?'degraded':connection.last_success_at?'connected':'authorized_pending_sync'}:{status:'not_connected',configurationReady:!!process.env.SHOPIFY_API_KEY&&!!process.env.SHOPIFY_API_SECRET}});});
+export const POST=withApi(async(req)=>{const body=await req.json();try{return Response.json({success:true,data:{authorizationUrl:await beginShopifyOAuth(currentUser(),body.workspaceId,String(body.shop||'').toLowerCase())}});}catch(e){return apiError('SHOPIFY_CONFIGURATION_REQUIRED','Kiểm tra tên miền myshopify.com, Shopify App và khóa mã hóa trên máy chủ.',503);}},{workspace:true,admin:true});
+export const DELETE=withApi(async(req)=>{const {workspaceId}=await req.json();await getSql()`DELETE FROM crh_connections WHERE workspace_id=${workspaceId} AND source='shopify'`;return Response.json({success:true});},{workspace:true,admin:true});

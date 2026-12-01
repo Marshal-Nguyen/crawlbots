@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="crh-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#050811"/>
+    </linearGradient>
+    <linearGradient id="crh-teal" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="50%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="crh-sweep" x1="32" y1="10" x2="54" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#crh-bg)" stroke="#1E293B" stroke-width="2"/>
+  <circle cx="32" cy="32" r="20" stroke="#1E293B" stroke-width="1.5"/>
+  <circle cx="32" cy="32" r="12.5" stroke="#134E4A" stroke-width="1.5"/>
+  <path d="M32 12A20 20 0 0 1 52 32L32 32Z" fill="url(#crh-sweep)"/>
+  <path d="M32 14L47.5 23V41L32 50L16.5 41V23L32 14Z" stroke="url(#crh-teal)" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M32 32L46.5 23.6" stroke="#5EEAD4" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="4.2" fill="#2DD4BF"/>
+  <circle cx="46.5" cy="23.6" r="2.6" fill="#99F6E4"/>
+</svg>

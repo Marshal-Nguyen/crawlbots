@@ -6,12 +6,14 @@
   "types": "./src/index.ts",
   "scripts": {
     "build": "tsc --noEmit",
-    "seed": "tsx ./src/seed.ts"
+    "migrate": "tsx src/cli.ts migrate",
+    "bootstrap": "tsx src/cli.ts bootstrap"
   },
   "dependencies": {
-    "@crh/shared": "workspace:*",
     "@crh/analysis": "workspace:*",
+    "@crh/shared": "workspace:*",
     "drizzle-orm": "^0.39.1",
+    "postgres": "^4.1.0",
     "uuid": "^11.0.5"
   },
   "devDependencies": {

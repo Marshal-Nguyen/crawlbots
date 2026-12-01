@@ -1,12 +1,15 @@
+import { withApi, preflight } from '../../../../lib/auth';
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { isSafeExternalUrl, detectBotChallenge, detectShopify, extractUnifiedProduct } from '@crh/extraction';
 
-export async function POST(req: Request) {
+async function POSTHandler(req: Request) {
   try {
     const body = await req.json();
     const { html, url, workspaceId } = body;
 
+    if (!await dbRepository.getWorkspaceById(workspaceId)) return NextResponse.json({ success: false, error: 'Workspace không tồn tại' }, { status: 404 });
+    if (typeof html !== 'string' || html.length > 100000) return NextResponse.json({ success: false, error: 'Payload HTML không hợp lệ hoặc quá lớn' }, { status: 400 });
     if (!url) {
       return NextResponse.json({ success: false, error: 'Thiếu trường url' }, { status: 400 });
     }
@@ -39,11 +42,10 @@ export async function POST(req: Request) {
 
     // Duplicate Check in Workspace
     const existingProducts = await dbRepository.getProducts(workspaceId);
-    const normalizedTargetUrl = url.toLowerCase().split('?')[0];
+    const normalizedTargetUrl = url;
     const duplicate = existingProducts.find(
       (p) =>
-        p.url.toLowerCase().split('?')[0] === normalizedTargetUrl ||
-        (productData.title && p.title.toLowerCase() === productData.title.toLowerCase())
+        p.url === normalizedTargetUrl
     );
 
     return NextResponse.json({
@@ -51,6 +53,7 @@ export async function POST(req: Request) {
       blocked: false,
       data: {
         ...productData,
+        url,
         shopifyInfo,
         duplicateCandidate: duplicate
           ? {
@@ -66,3 +69,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
+
+export const POST = withApi(POSTHandler, { workspace: true });
+
+export const OPTIONS = preflight;

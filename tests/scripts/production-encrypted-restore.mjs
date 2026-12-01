@@ -1,0 +1,12 @@
+import {readdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {spawnSync,execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
+import assert from 'node:assert/strict';
+const file=resolve('.crh/backups',readdirSync('.crh/backups').filter(name=>name.endsWith('.crhenc')).sort().at(-1));
+const database=`crh_restore_encrypted_${Date.now()}`;
+const env={...process.env,CRH_COMPOSE_FILE:'infra/compose.acceptance.yml',CRH_COMPOSE_PROJECT:'crh-production-check',CRH_COMPOSE_ENV_FILE:'.test-artifacts/production.env',CRH_BACKUP_KEY_FILE:'.test-artifacts/backup.key'};
+let result=spawnSync(process.execPath,['scripts/backup-production.mjs','restore',file,database],{env,encoding:'utf8'});assert.equal(result.status,0);
+const count=db=>execFileSync('docker',['exec','crh-production-check-postgres-1','psql','-U','crh_test','-d',db,'-Atc','SELECT count(*) FROM crh_records'],{encoding:'utf8'}).trim();assert.equal(count(database),count('crh_acceptance'));
+const corrupt=readFileSync(file);corrupt[corrupt.length-1]^=1;writeFileSync('.test-artifacts/corrupt-backup.crhenc',corrupt,{mode:0o600});
+result=spawnSync(process.execPath,['scripts/backup-production.mjs','restore','.test-artifacts/corrupt-backup.crhenc','crh_restore_must_not_exist'],{env,encoding:'utf8'});assert.notEqual(result.status,0);
+writeFileSync('.test-artifacts/encrypted-restore.json',JSON.stringify({database,recordCountsMatch:true,tamperingRejected:true,testedAt:new Date().toISOString()},null,2));console.log('Encrypted production backup restored separately; tampered archive rejected before restore.');

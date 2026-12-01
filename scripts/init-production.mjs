@@ -1,0 +1,12 @@
+import {randomBytes} from 'node:crypto';
+import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+const [host,email]=process.argv.slice(2);
+if(!host||!email||!/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(host)||!/^[^\s@=]+@[^\s@=]+\.[^\s@=]+$/.test(email))throw new Error('Use: node scripts/init-production.mjs research.company.com admin@company.com');
+if(existsSync('.env.production')||existsSync('.crh/bootstrap.env')||existsSync('.crh/backup.key'))throw new Error('Production configuration already exists; refusing to overwrite secrets.');
+mkdirSync('.crh',{recursive:true,mode:0o700});
+const database=randomBytes(32).toString('hex'),redis=randomBytes(32).toString('hex');
+const env=`APP_HOST=${host}\nAPP_BASE_URL=https://${host}\nPOSTGRES_DB=commerce_research_hub\nPOSTGRES_USER=crh\nPOSTGRES_PASSWORD=${database}\nDATABASE_URL=postgres://crh:${database}@postgres:5432/commerce_research_hub\nREDIS_PASSWORD=${redis}\nREDIS_URL=redis://:${redis}@redis:6379\nENCRYPTION_KEY=${randomBytes(32).toString('hex')}\nCRH_COLLECTION_ENABLED=false\nCRH_ALLOWED_COLLECTION_HOSTS=\nCRH_AUTO_RECRAWL_HOURS=24\nCRH_STORE_CRAWL_MAX_PAGES=8\nCRH_DOMAIN_GAP_MS=2500\nALLOWED_EXTENSION_IDS=\nSHOPIFY_API_KEY=\nSHOPIFY_API_SECRET=\nSHOPIFY_WEBHOOK_SECRET=\nSHOPIFY_API_VERSION=2026-10\n`;
+writeFileSync('.env.production',env,{mode:0o600,flag:'wx'});
+writeFileSync('.crh/bootstrap.env',`CRH_BOOTSTRAP_EMAIL=${email}\nCRH_BOOTSTRAP_PASSWORD=${randomBytes(24).toString('base64url')}\nCRH_BOOTSTRAP_NAME=Administrator\n`,{mode:0o600,flag:'wx'});
+writeFileSync('.crh/backup.key',randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});
+console.log('Created .env.production, .crh/bootstrap.env and .crh/backup.key with owner-only permissions. No secrets printed.');

@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vitest/globals"],
+    "baseUrl": "..",
+    "paths": {
+      "@crh/shared": ["packages/shared/src"],
+      "@crh/extraction": ["packages/extraction/src"],
+      "@crh/analysis": ["packages/analysis/src"],
+      "@crh/connectors": ["packages/connectors/src"],
+      "@crh/db": ["packages/db/src"]
+    }
+  },
+  "include": ["./**/*.ts"]
+}

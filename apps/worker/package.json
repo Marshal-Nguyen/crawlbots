@@ -10,13 +10,14 @@
     "test": "echo 'Worker test'"
   },
   "dependencies": {
-    "@crh/shared": "workspace:*",
+    "@crh/db": "workspace:*",
     "@crh/extraction": "workspace:*",
-    "@crh/db": "workspace:*"
+    "@crh/shared": "workspace:*",
+    "bullmq": "^6.7.3",
+    "ioredis": "^6.0.0"
   },
   "devDependencies": {
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   }
 }
-
