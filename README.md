@@ -4,6 +4,8 @@
 
 > **Hệ thống Nghiên cứu Thị trường & Đối thủ E-commerce Đa Quốc gia (US, UK, AU, EU)**  
 > Dành cho đội ngũ kỹ sư và team nghiên cứu nội bộ doanh nghiệp.
+>
+> **Hướng dẫn sử dụng chi tiết cho người dùng & team nghiên cứu:** xem [docs/USER_GUIDE.md](docs/USER_GUIDE.md) (quy trình 5 bước, hướng dẫn từng màn hình, Soi Pháp nhân QC, Tính lợi nhuận, Chấm điểm, Xuất Excel và xử lý lỗi thường gặp).
 
 ---
 
