@@ -174,7 +174,7 @@ export interface RankSnapshotInput {
   dataMode?: ProductObservation['dataMode'];
 }
 
-const REPO_SCHEMA_REV = 'trend-hunter-2026-12-14-v2';
+const REPO_SCHEMA_REV = 'trend-hunter-2026-12-15-v3';
 
 export class CommerceResearchRepository {
   readonly __repoRev = REPO_SCHEMA_REV;

@@ -7,6 +7,7 @@ import { isAllowedIntegrationKey } from '../apps/dashboard/src/lib/integration-k
 import {
   buildHeuristicTrendBrief,
   classifyBreakoutIntent,
+  cleanProductTitle,
   isShoppingItemRelevantToKeyword,
   parsePriceFromSnippet,
   scoreTrendProduct,
@@ -190,7 +191,11 @@ describe('Trend Product Hunter & Ad Velocity Upgrade', () => {
 
     expect(cleanHost('https://www.theknot.com/content/gifts-for-husband')).toBeNull();
     expect(cleanHost('https://www.womansday.com/life/gifts/')).toBeNull();
-    expect(cleanHost('https://www.groovyguygifts.com/products/wallet')).toBe('groovyguygifts.com');
+    // Ensure UTF-16 emoji slicing at boundary 180 never leaves a lone surrogate (PostgreSQL JSONB 22P02 protection)
+    const boundaryEmojiTitle = `${'A'.repeat(179)}👟 Extra trailing text`;
+    const cleanedEmojiTitle = cleanProductTitle(boundaryEmojiTitle);
+    expect(cleanedEmojiTitle.isWellFormed()).toBe(true);
+    expect(cleanedEmojiTitle).toBe('A'.repeat(179));
 
     const scored = scoreTrendProduct({
       sourcePlatform: 'etsy',

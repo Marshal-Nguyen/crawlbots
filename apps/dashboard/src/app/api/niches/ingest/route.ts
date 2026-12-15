@@ -10,6 +10,11 @@ import type { DiscoveredTrendProduct } from '../../../../lib/trend-product-hunte
 
 const STRICT_PUBLIC_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
+function safeSliceUtf(raw: string, maxLen: number): string {
+  const sliced = raw.slice(0, maxLen);
+  return sliced.isWellFormed() ? sliced : sliced.toWellFormed().replace(/\uFFFD/g, '').trim();
+}
+
 /**
  * 1-Click Niche Ingest:
  * Creates/updates a custom Niche, auto-allowlists selected store domains (ONLY if global admin),
@@ -226,15 +231,15 @@ async function POSTHandler(req: Request) {
       const parsedProd = ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse({
         workspaceId,
         storeId: linkedStoreId,
-        storeName: String(tp.storeName || prodDomain || 'Trend Discovery').slice(0, 120),
-        title: rawTitle.slice(0, 240),
-        description: [reasonText, badgeList.length ? `Tín hiệu: ${badgeList.join(', ')}` : '']
-          .filter(Boolean)
-          .join(' · ')
-          .slice(0, 800),
+        storeName: safeSliceUtf(String(tp.storeName || prodDomain || 'Trend Discovery'), 120),
+        title: safeSliceUtf(rawTitle, 240),
+        description: safeSliceUtf(
+          [reasonText, badgeList.length ? `Tín hiệu: ${badgeList.join(', ')}` : ''].filter(Boolean).join(' · '),
+          800
+        ),
         niche: niche.name,
-        category: String(tp.category || 'General').slice(0, 100),
-        brand: tp.brand ? String(tp.brand).slice(0, 100) : undefined,
+        category: safeSliceUtf(String(tp.category || 'General'), 100),
+        brand: tp.brand ? safeSliceUtf(String(tp.brand), 100) : undefined,
         url: rawUrl,
         canonicalUrl: rawUrl,
         imageUrl,
@@ -265,7 +270,7 @@ async function POSTHandler(req: Request) {
         product: parsedProd.data,
         trendingRank: trRank,
         rankSource: `trend_hunter:${platformSlug}`,
-        notes: reasonText ? `Trend Hunter TR#${trRank} (${reasonText.slice(0, 160)})` : `Trend Hunter TR#${trRank}`,
+        notes: reasonText ? `Trend Hunter TR#${trRank} (${safeSliceUtf(reasonText, 160)})` : `Trend Hunter TR#${trRank}`,
       });
     }
 

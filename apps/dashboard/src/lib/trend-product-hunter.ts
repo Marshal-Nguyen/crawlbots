@@ -257,12 +257,13 @@ export function parsePriceFromSnippet(
   return { amount: null, currency: defaultCurrency };
 }
 
-function cleanProductTitle(raw: string): string {
-  return raw
+export function cleanProductTitle(raw: string): string {
+  const sliced = raw
     .replace(/\s*[-|–—:]\s*(Etsy|Amazon\.com|Amazon\.co\.uk|Amazon|TikTok|Shopify).*$/i, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
+  return sliced.isWellFormed() ? sliced : sliced.toWellFormed().replace(/\uFFFD/g, '').trim();
 }
 
 function makeProductId(platform: TrendSourcePlatform, canonicalUrl: string): string {

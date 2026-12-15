@@ -172,6 +172,23 @@ export async function deleteWorkspaceFromPostgres(workspaceId: string) {
 }
 
 /** Reuses domain operations, but stores each entity separately and commits only changed rows. */
+function sanitizeWellFormedJson<T>(val: T): T {
+  if (typeof val === 'string') {
+    return (val.isWellFormed() ? val : val.toWellFormed().replace(/\uFFFD/g, '')) as unknown as T;
+  }
+  if (Array.isArray(val)) {
+    return val.map(sanitizeWellFormedJson) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = sanitizeWellFormedJson(v);
+    }
+    return out as T;
+  }
+  return val;
+}
+
 export function withPostgresPersistence<T extends object>(object: T): T {
   let tail = Promise.resolve();
   return new Proxy(object, {
@@ -224,7 +241,8 @@ export function withPostgresPersistence<T extends object>(object: T): T {
             if (!kept.has(`${row.kind}/${row.id}`)) await tx`DELETE FROM crh_records WHERE kind=${row.kind} AND id=${row.id}`;
           }
           for (const kind of loadedKinds) {
-            for (const entry of state[kind]) {
+            for (const rawEntry of state[kind]) {
+              const entry = sanitizeWellFormedJson(rawEntry);
               const encoded = JSON.stringify(entry);
               if (encoded === previous.get(`${kind}/${entry.id}`)) continue;
               if (entry.isDemo || entry.dataMode === 'demo') throw new Error('DEMO_DATA_NOT_ALLOWED');
