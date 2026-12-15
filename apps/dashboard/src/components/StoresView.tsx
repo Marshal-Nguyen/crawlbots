@@ -448,7 +448,7 @@ export function StoresView({
                               </button>
                             )}
                             {onCrawlStore && !store.isArchived && (
-                              <button type="button" disabled={!!active || crawling === store.id} onClick={() => crawl(store)} className="crh-btn-primary px-2.5 py-1 text-[11px] shrink-0">
+                              <button type="button" disabled={!!active || crawling === store.id} onClick={() => crawl(store)} className="crh-btn-secondary hover:border-coral-300 hover:text-coral-600 px-2.5 py-1 text-[11px] shrink-0">
                                 {active ? 'Đang crawl...' : 'Crawl sản phẩm'}
                               </button>
                             )}

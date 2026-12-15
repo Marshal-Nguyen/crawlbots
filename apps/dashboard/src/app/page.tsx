@@ -119,6 +119,8 @@ export default function DashboardPage() {
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [productsOccasionIntent, setProductsOccasionIntent] = useState<OccasionId | null>(null);
   const consumeOccasionIntent = useCallback(() => setProductsOccasionIntent(null), []);
+  const [productsSearchIntent, setProductsSearchIntent] = useState<string | null>(null);
+  const consumeSearchIntent = useCallback(() => setProductsSearchIntent(null), []);
   const [selectedStoreFilter, setSelectedStoreFilter] = useState<string>('ALL');
   const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
   const [experimentPrefill, setExperimentPrefill] = useState<ExperimentPrefill | null>(null);
@@ -707,6 +709,9 @@ export default function DashboardPage() {
     if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setExperiments((prev) => [res.data, ...prev]);
+      if (res.syncedProduct) {
+        setProducts((prev) => prev.map((p) => (p.id === res.syncedProduct.id ? res.syncedProduct : p)));
+      }
       return res.data;
     }
   };
@@ -1353,6 +1358,11 @@ export default function DashboardPage() {
             updateUrlParams(activeWorkspaceId, 'products', selectedProductId, store.id);
           }}
           onOpenNiche={(nicheName) => openRadarWithIntent({ niche: nicheName })}
+          onSearchAllProducts={(query) => {
+            setProductsSearchIntent(query);
+            setSelectedStoreFilter('ALL');
+            goToTab('products');
+          }}
           onNavigateTab={goToTab}
         />
 
@@ -1571,6 +1581,8 @@ export default function DashboardPage() {
               hiddenAddOnCount={hiddenAddOnCount}
               occasionIntent={productsOccasionIntent}
               onOccasionIntentConsumed={consumeOccasionIntent}
+              searchIntent={productsSearchIntent}
+              onSearchIntentConsumed={consumeSearchIntent}
               selectedStoreId={selectedStoreFilter}
               onSelectStoreId={setSelectedStoreFilter}
               onUpdateProduct={async (productId, updates) => {
@@ -1693,6 +1705,7 @@ export default function DashboardPage() {
                 const response=await fetch(`/api/experiments/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...updates,workspaceId:activeWorkspaceId})});
                 const result=await response.json();if(!response.ok){setMutationError(apiErrorMessage(result.error));throw new Error(apiErrorMessage(result.error));}
                 setExperiments(previous=>previous.map(record=>record.id===id?result.data:record));
+                if(result.syncedProduct){setProducts(prev=>prev.map(p=>p.id===result.syncedProduct.id?result.syncedProduct:p));}
               }}
               onDeleteExperiment={handleDeleteExperiment}
               onExperimentsSynced={(nextExps) =>

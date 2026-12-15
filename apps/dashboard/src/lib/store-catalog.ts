@@ -7,6 +7,7 @@ export interface StoreCatalogSummary {
   url?: string;
   niche?: string;
   isOwnStore: boolean;
+  isArchived: boolean;
   isUnassigned: boolean;
   count: number;
   pricedCount: number;
@@ -29,14 +30,27 @@ export interface ProductCatalogEntry {
 /**
  * Computes per-store KPIs (SKU count, avg/min/max price in dominant currency,
  * discount count, ranked/winning count) in a single O(N) pass.
- * Orders company store(s) first, then by SKU count descending, with unassigned products last.
+ * Orders company store(s) first, then active stores by SKU count descending,
+ * archived stores (when included), and unassigned products last.
+ * Archived stores are excluded by default so they do not inflate active store counts,
+ * and their products are not misattributed to the "Chưa gắn store" bucket.
  */
 export function buildStoreCatalogSummaries(
   stores: Store[],
   entries: ProductCatalogEntry[],
-  fallbackCurrency = 'USD'
+  fallbackCurrency = 'USD',
+  options?: { includeArchived?: boolean }
 ): StoreCatalogSummary[] {
-  const storeMap = new Map<string, Store>(stores.map((s) => [s.id, s]));
+  const includeArchived = options?.includeArchived ?? false;
+  const archivedStoreIds = new Set<string>();
+  const storeMap = new Map<string, Store>();
+  for (const s of stores) {
+    if (s.isArchived) {
+      archivedStoreIds.add(s.id);
+      if (!includeArchived) continue;
+    }
+    storeMap.set(s.id, s);
+  }
 
   interface Acc {
     id: string;
@@ -45,6 +59,7 @@ export function buildStoreCatalogSummaries(
     url?: string;
     niche?: string;
     isOwnStore: boolean;
+    isArchived: boolean;
     isUnassigned: boolean;
     count: number;
     pricesByCurrency: Map<string, number[]>;
@@ -56,7 +71,7 @@ export function buildStoreCatalogSummaries(
 
   const accById = new Map<string, Acc>();
 
-  for (const s of stores) {
+  for (const s of storeMap.values()) {
     accById.set(s.id, {
       id: s.id,
       name: s.name,
@@ -64,6 +79,7 @@ export function buildStoreCatalogSummaries(
       url: s.url,
       niche: s.niche,
       isOwnStore: !!s.isOwnStore,
+      isArchived: !!s.isArchived,
       isUnassigned: false,
       count: 0,
       pricesByCurrency: new Map(),
@@ -76,6 +92,9 @@ export function buildStoreCatalogSummaries(
 
   for (const entry of entries) {
     const { product } = entry;
+    if (!includeArchived && product.storeId && archivedStoreIds.has(product.storeId)) {
+      continue;
+    }
     const key = product.storeId && storeMap.has(product.storeId) ? product.storeId : 'NONE';
     let acc = accById.get(key);
     if (!acc) {
@@ -83,6 +102,7 @@ export function buildStoreCatalogSummaries(
         id: 'NONE',
         name: 'Chưa gắn store',
         isOwnStore: false,
+        isArchived: false,
         isUnassigned: true,
         count: 0,
         pricesByCurrency: new Map(),
@@ -145,6 +165,7 @@ export function buildStoreCatalogSummaries(
       url: acc.url,
       niche: acc.niche,
       isOwnStore: acc.isOwnStore,
+      isArchived: acc.isArchived,
       isUnassigned: acc.isUnassigned,
       count: acc.count,
       pricedCount: dominantPrices.length,
@@ -160,6 +181,7 @@ export function buildStoreCatalogSummaries(
 
   summaries.sort((a, b) => {
     if (a.isUnassigned !== b.isUnassigned) return a.isUnassigned ? 1 : -1;
+    if (a.isArchived !== b.isArchived) return a.isArchived ? 1 : -1;
     if (a.isOwnStore !== b.isOwnStore) return a.isOwnStore ? -1 : 1;
     if (b.count !== a.count) return b.count - a.count;
     return a.name.localeCompare(b.name, 'vi');

@@ -2,7 +2,8 @@ import postgres from 'postgres';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { JobState } from '@crh/shared';
+import { JobState, canonicalProductUrlKey, extractNormalizedHost } from '@crh/shared';
+import type { ProductsPageQuery, ProductsPageResult } from './repository';
 
 const globalDb = globalThis as unknown as { crhSql?: ReturnType<typeof postgres> };
 export function getSql() {
@@ -18,7 +19,7 @@ export async function migrateDatabase() {
   await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(73219001)`;
     await tx`CREATE TABLE IF NOT EXISTS crh_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-    for(const [version,filename] of [[1,'0001_runtime.sql'],[2,'0002_company_metrics.sql'],[3,'0003_source_index.sql'],[4,'0004_niches_kind.sql'],[5,'0005_product_ref_index.sql'],[6,'0006_trend_series_kind.sql']] as const){
+    for(const [version,filename] of [[1,'0001_runtime.sql'],[2,'0002_company_metrics.sql'],[3,'0003_source_index.sql'],[4,'0004_niches_kind.sql'],[5,'0005_product_ref_index.sql'],[6,'0006_trend_series_kind.sql'],[7,'0007_products_pagination_indexes.sql']] as const){
       const rows = await tx`SELECT version FROM crh_migrations WHERE version=${version}`;
       if(!rows.length){await tx.unsafe(await readFile(resolve(__dirname,'../migrations',filename),'utf8'));await tx`INSERT INTO crh_migrations(version) VALUES (${version})`;}
     }
@@ -78,6 +79,7 @@ const loadPlans: Record<string, LoadPlan> = {
   getStores: read({ stores: { workspace: 0 } }),
   getStoreById: read({ stores: { id: 0 } }),
   getProducts: read({ products: { workspace: 0 } }),
+  getProductsPage: read({ products: { workspace: 0 } }),
   getProductById: read({ products: { id: 0 } }),
   findProductBySource: read({ products: { workspace: 0, sourceUrl: 1 } }),
   getAds: read({ ads: { workspace: 0 } }),
@@ -119,11 +121,12 @@ const loadPlans: Record<string, LoadPlan> = {
   deleteAd: write({ ads: { id: 0 } }, ['adVerificationHistory']),
   upsertObservedAd: write({ workspaces: { id: dataWs }, stores: { id: [0, 'storeId'] }, products: { id: [0, 'productId'] }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
   upsertObservedAdsBatch: write({ workspaces: { id: dataWs }, stores: { id: [0, 'storeId'] }, products: { id: [0, 'productId'] }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
-  saveScorecard: write({ workspaces: { id: 0 }, scorecards: { productId: 1 }, products: { id: 1 } }),
+  saveScorecard: write({ workspaces: { id: 0 }, scorecards: { productId: 1 } }),
   saveCostScenario: write({ workspaces: { id: 0 }, costScenarios: { productId: 1 } }),
-  createExperiment: write({ workspaces: { id: dataWs }, experiments: 'append' }),
-  updateExperiment: write({ experiments: { id: 0 } }),
+  createExperiment: write({ workspaces: { id: dataWs }, products: { id: [0, 'productId'] }, experiments: 'append' }),
+  updateExperiment: write({ experiments: { id: 0 }, products: { id: [[1, 'productId'], 2] } }),
   deleteExperiment: write({ experiments: { id: 0 } }),
+  relinkAdsToProducts: write({ products: { workspace: 0 }, stores: { workspace: 0 }, ads: { workspace: 0 } }),
   createJob: write({ workspaces: { id: dataWs }, jobs: { state: ACTIVE_JOB_STATES } }),
   createJobsBatch: write({ workspaces: { id: dataWs }, jobs: { state: ACTIVE_JOB_STATES } }),
   requeueIncompleteJobs: write({ jobs: { workspace: 0, state: [JobState.PARTIAL, JobState.FAILED, JobState.BLOCKED] } }),
@@ -434,6 +437,224 @@ export async function deleteWorkspaceFromPostgres(workspaceId: string) {
   });
 }
 
+/**
+ * Lightweight SQL-projected ad-to-product relinker: reads only (id, url, storeId) for products
+ * instead of loading full JSONB observation/variant blobs across 12,000+ product workspaces.
+ */
+export async function relinkWorkspaceAdsInPostgres(
+  workspaceId: string,
+  actor = 'Auto-Link'
+): Promise<{ scannedAds: number; linkedProducts: number; linkedStores: number }> {
+  const sql = getSql();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(73219002)`;
+    const adRows = (await tx`SELECT id, payload FROM crh_records WHERE kind='ads' AND workspace_id=${workspaceId}`) as unknown as Array<{ id: string; payload: any }>;
+    const scannedAds = adRows.length;
+    if (!scannedAds) return { scannedAds: 0, linkedProducts: 0, linkedStores: 0 };
+
+    const needsLink = adRows.some((r) => (!r.payload?.productId || !r.payload?.storeId) && r.payload?.landingUrl);
+    if (!needsLink) return { scannedAds, linkedProducts: 0, linkedStores: 0 };
+
+    const prodRows = (await tx`SELECT id, payload->>'url' AS url, payload->>'storeId' AS store_id FROM crh_records WHERE kind='products' AND workspace_id=${workspaceId}`) as unknown as Array<{ id: string; url: string | null; store_id: string | null }>;
+    const storeRows = (await tx`SELECT id, payload->>'domain' AS domain, payload->>'url' AS url FROM crh_records WHERE kind='stores' AND workspace_id=${workspaceId}`) as unknown as Array<{ id: string; domain: string | null; url: string | null }>;
+
+    const productByKey = new Map<string, { id: string; storeId: string | null }>();
+    for (const p of prodRows) {
+      const key = canonicalProductUrlKey(p.url);
+      if (key && !productByKey.has(key)) productByKey.set(key, { id: p.id, storeId: p.store_id });
+    }
+    const storeByHost = new Map<string, string>();
+    for (const s of storeRows) {
+      const host = (s.domain || extractNormalizedHost(s.url) || '').toLowerCase().replace(/^www\./, '');
+      if (host && !storeByHost.has(host)) storeByHost.set(host, s.id);
+    }
+
+    let linkedProducts = 0;
+    let linkedStores = 0;
+    const now = new Date().toISOString();
+    const updatedAds: Array<{ id: string; payload: any }> = [];
+
+    for (const row of adRows) {
+      const ad = row.payload;
+      if (!ad?.landingUrl) continue;
+      let nextProductId = ad.productId;
+      let nextStoreId = ad.storeId;
+
+      if (!nextProductId) {
+        const key = canonicalProductUrlKey(ad.landingUrl);
+        const match = key ? productByKey.get(key) : undefined;
+        if (match) {
+          nextProductId = match.id;
+          if (!nextStoreId && match.storeId) nextStoreId = match.storeId;
+        }
+      }
+      if (!nextStoreId) {
+        const host = extractNormalizedHost(ad.landingUrl);
+        const storeId = host ? storeByHost.get(host) : undefined;
+        if (storeId) nextStoreId = storeId;
+      }
+
+      if (nextProductId !== ad.productId || nextStoreId !== ad.storeId) {
+        if (nextProductId && !ad.productId) linkedProducts++;
+        if (nextStoreId && !ad.storeId) linkedStores++;
+        updatedAds.push({
+          id: row.id,
+          payload: sanitizeWellFormedJson({
+            ...ad,
+            productId: nextProductId,
+            storeId: nextStoreId,
+            updatedAt: now,
+          }),
+        });
+      }
+    }
+
+    for (const chunk of chunked(updatedAds)) {
+      await tx`UPDATE crh_records r SET payload=v.payload::jsonb, updated_at=now()
+        FROM unnest(${chunk.map((u) => u.id)}::text[], ${chunk.map((u) => JSON.stringify(u.payload))}::text[]) AS v(id, payload)
+        WHERE r.kind='ads' AND r.id=v.id`;
+    }
+
+    if (linkedProducts > 0 || linkedStores > 0) {
+      const auditId = randomUUID();
+      const auditEvent = {
+        id: auditId,
+        workspaceId,
+        userName: actor,
+        action: 'RELINK_ADS_PRODUCTS',
+        entityType: 'ad',
+        details: `Tự động liên kết ${linkedProducts} quảng cáo với sản phẩm và ${linkedStores} với store (trên ${scannedAds} mẫu).`,
+        createdAt: now,
+      };
+      await tx`INSERT INTO crh_records(kind,id,workspace_id,payload) VALUES ('auditEvents',${auditId},${workspaceId},${tx.json(auditEvent)})`;
+    }
+
+    return { scannedAds, linkedProducts, linkedStores };
+  });
+}
+
+/**
+ * SQL-level server-side pagination, filtering, and sorting on crh_records (kind='products').
+ * Transfers only the requested page (e.g. 48 rows) instead of loading 12,000+ JSONB records.
+ */
+export async function queryProductsPageInPostgres(
+  workspaceId: string,
+  query: ProductsPageQuery = {}
+): Promise<ProductsPageResult> {
+  const sql = getSql();
+  const page = Math.max(1, Math.floor(Number(query.page) || 1));
+  const limit = Math.min(200, Math.max(1, Math.floor(Number(query.limit) || 48)));
+  const conditions = [sql`kind = 'products'`, sql`workspace_id = ${workspaceId}`];
+
+  if (query.includeDemo === false) {
+    conditions.push(sql`COALESCE((payload->>'isDemo')::boolean, false) = false AND COALESCE(payload->>'dataMode', '') <> 'demo'`);
+  }
+  if (query.storeId) {
+    if (query.storeId === 'NONE') {
+      conditions.push(sql`NULLIF(payload->>'storeId', '') IS NULL`);
+    } else {
+      conditions.push(sql`payload->>'storeId' = ${query.storeId}`);
+    }
+  }
+  if (query.excludeStoreIds && query.excludeStoreIds.length > 0) {
+    conditions.push(sql`(NULLIF(payload->>'storeId', '') IS NULL OR NOT (payload->>'storeId' = ANY(${query.excludeStoreIds}::text[])))`);
+  }
+  if (query.market) {
+    conditions.push(sql`LOWER(COALESCE(payload->>'market', '')) = ${query.market.toLowerCase()}`);
+  }
+  if (query.workflowState) {
+    conditions.push(sql`payload->>'workflowState' = ${query.workflowState}`);
+  }
+  if (query.onlyDiscounted) {
+    conditions.push(
+      sql`(payload->>'originalPrice') IS NOT NULL AND (payload->>'salePrice') IS NOT NULL AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric`
+    );
+  }
+  if (query.onlyWithVariants) {
+    conditions.push(sql`jsonb_typeof(payload->'variants') = 'array' AND jsonb_array_length(payload->'variants') > 0`);
+  }
+  if (query.onlyRanked) {
+    conditions.push(
+      sql`(NULLIF(payload->>'salesRank', '') IS NOT NULL OR NULLIF(payload->>'trendingRank', '') IS NOT NULL)`
+    );
+  }
+  if (query.onlyShortlist) {
+    conditions.push(
+      sql`COALESCE(payload->>'workflowState', 'discovered') NOT IN ('discovered', 'reject')`
+    );
+  }
+  if (query.priceMin != null && Number.isFinite(query.priceMin)) {
+    conditions.push(sql`NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'salePrice')::numeric >= ${query.priceMin}`);
+  }
+  if (query.priceMax != null && Number.isFinite(query.priceMax)) {
+    conditions.push(sql`NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'salePrice')::numeric <= ${query.priceMax}`);
+  }
+  if (query.search && query.search.trim().length > 0) {
+    const pattern = `%${query.search.trim().replace(/[%_\\]/g, '\\$&')}%`;
+    conditions.push(
+      sql`(
+        COALESCE(payload->>'title', '') ILIKE ${pattern} ESCAPE '\\'
+        OR COALESCE(payload->>'brand', '') ILIKE ${pattern} ESCAPE '\\'
+        OR COALESCE(payload->>'category', '') ILIKE ${pattern} ESCAPE '\\'
+        OR COALESCE(payload->>'storeName', '') ILIKE ${pattern} ESCAPE '\\'
+      )`
+    );
+  }
+
+  const where = conditions.reduce((acc, c) => sql`${acc} AND ${c}`);
+
+  let orderBy;
+  switch (query.sort) {
+    case 'launch_newest':
+      orderBy = sql`NULLIF(payload->>'sourcePublishedAt', '') DESC NULLS LAST, updated_at DESC, id ASC`;
+      break;
+    case 'tr_best':
+      orderBy = sql`NULLIF(payload->>'trendingRank', '')::numeric ASC NULLS LAST, updated_at DESC, id ASC`;
+      break;
+    case 'r_best':
+      orderBy = sql`NULLIF(payload->>'salesRank', '')::numeric ASC NULLS LAST, updated_at DESC, id ASC`;
+      break;
+    case 'price_asc':
+      orderBy = sql`NULLIF(payload->>'salePrice', '')::numeric ASC NULLS LAST, id ASC`;
+      break;
+    case 'price_desc':
+      orderBy = sql`NULLIF(payload->>'salePrice', '')::numeric DESC NULLS LAST, id ASC`;
+      break;
+    case 'discount_desc':
+      orderBy = sql`CASE WHEN NULLIF(payload->>'originalPrice', '')::numeric > 0 AND NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric THEN 1 - ((payload->>'salePrice')::numeric / (payload->>'originalPrice')::numeric) ELSE 0 END DESC, updated_at DESC, id ASC`;
+      break;
+    case 'variants_desc':
+      orderBy = sql`CASE WHEN jsonb_typeof(payload->'variants') = 'array' THEN jsonb_array_length(payload->'variants') ELSE 0 END DESC, updated_at DESC, id ASC`;
+      break;
+    case 'title_asc':
+      orderBy = sql`LOWER(COALESCE(payload->>'title', '')) ASC, id ASC`;
+      break;
+    case 'newest':
+    default:
+      orderBy = sql`COALESCE(payload->'observations'->0->>'observedAt', payload->>'updatedAt', '') DESC, updated_at DESC, id ASC`;
+      break;
+  }
+
+  const [{ total: rawTotal }] = (await sql`SELECT count(*)::int AS total FROM crh_records WHERE ${where}`) as unknown as Array<{ total: number }>;
+  const total = Number(rawTotal) || 0;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const offset = (safePage - 1) * limit;
+
+  const rows =
+    total === 0
+      ? []
+      : ((await sql`SELECT payload FROM crh_records WHERE ${where} ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${offset}`) as unknown as Array<{ payload: any }>);
+
+  return {
+    items: rows.map((r) => r.payload),
+    page: safePage,
+    limit,
+    total,
+    totalPages,
+  };
+}
+
 function sanitizeWellFormedJson<T>(val: T): T {
   if (typeof val === 'string') {
     return (val.isWellFormed() ? val : val.toWellFormed().replace(/�/g, '')) as unknown as T;
@@ -498,6 +719,20 @@ export function withPostgresPersistence<T extends object>(object: T, driver: Per
           );
         }
         if (name === 'deleteWorkspace') return enqueue(() => deleteWorkspaceFromPostgres(String(args[0] ?? '')));
+        if (name === 'relinkAdsToProducts' && driver === postgresDriver) {
+          return enqueue(() =>
+            relinkWorkspaceAdsInPostgres(
+              String(args[0] ?? ''),
+              typeof args[1] === 'string' ? args[1] : 'Auto-Link'
+            )
+          );
+        }
+        if (name === 'getProductsPage' && driver === postgresDriver) {
+          return queryProductsPageInPostgres(
+            String(args[0] ?? ''),
+            (args[1] as ProductsPageQuery) || {}
+          );
+        }
         const plan = loadPlanFor(name);
         if (plan.read) return driver.read((store) => runCall(store, target, method, name, plan, args));
         return enqueue(() => driver.write(plan.lock !== false, (store) => runCall(store, target, method, name, plan, args)));

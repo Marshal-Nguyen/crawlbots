@@ -67,6 +67,10 @@ async function POSTHandler(req: Request) {
       savedAds.push(upserted.ad);
     }
 
+    if (savedAds.length > 0) {
+      await dbRepository.relinkAdsToProducts(workspaceId, actor).catch(() => null);
+    }
+
     return NextResponse.json({
       success: true,
       data: {

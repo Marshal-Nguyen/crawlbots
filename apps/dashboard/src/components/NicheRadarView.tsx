@@ -1144,9 +1144,9 @@ export function NicheRadarView({
               onClick={() => void handleRefreshRanks()}
               disabled={refreshingRanks || stores.length === 0}
               title="Chụp nhanh lại bảng Best-Sellers (R) & Trending (TR) hôm nay để tích lũy lịch sử 1→14 ngày"
-              className="crh-btn-coral-soft px-3 py-1.5 text-xs"
+              className="crh-btn-secondary px-3 py-1.5 text-xs"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshingRanks ? 'animate-spin' : ''}`} aria-hidden />
+              <RefreshCw className={`w-3.5 h-3.5 text-coral-500 ${refreshingRanks ? 'animate-spin' : ''}`} aria-hidden />
               {refreshingRanks ? 'Đang chụp...' : 'Chụp R/TR'}
             </button>
             <button
@@ -1289,11 +1289,18 @@ export function NicheRadarView({
                     )}
                     <span>{n.niche}</span>
                     <span
+                      title={
+                        active && canAutoFilterCatalog && smartCatalogFilter
+                          ? `Đang lọc ${activeCatalogPool.length.toLocaleString('en-US')} SP đúng chủ đề trong tổng ${n.productCount.toLocaleString('en-US')} SP thuộc ngách`
+                          : undefined
+                      }
                       className={`font-mono text-[10px] font-bold px-1.5 rounded-full ${
                         active ? 'bg-white/20 text-white' : 'bg-[var(--crh-surface-subtle)] text-[var(--crh-ink-muted)]'
                       }`}
                     >
-                      {n.productCount}
+                      {active && canAutoFilterCatalog && smartCatalogFilter
+                        ? `${activeCatalogPool.length.toLocaleString('en-US')}/${n.productCount.toLocaleString('en-US')}`
+                        : n.productCount.toLocaleString('en-US')}
                     </span>
                     {(n.winningCount > 0 || n.earlyTrendCount > 0) && (
                       <span className={`font-mono text-[10px] ${active ? 'text-white/90' : 'text-coral-600 font-bold'}`}>
@@ -1541,9 +1548,9 @@ export function NicheRadarView({
       <div className="space-y-0">
         <nav
           aria-label="Chọn nguồn dữ liệu kiểm tra trong ngách"
-          className="flex items-end justify-between gap-2 px-1"
+          className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 px-1"
         >
-          <div className="flex items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
               {
                 id: 'trend_products' as const,
@@ -1656,9 +1663,9 @@ export function NicheRadarView({
                 <button
                   type="button"
                   onClick={() => openHunter(activeCustomNiche)}
-                  className="crh-btn-primary px-3 py-1.5 text-xs"
+                  className="crh-btn-secondary px-3 py-1.5 text-xs"
                 >
-                  <Compass className="w-3.5 h-3.5" /> Quét thêm SP Trend mới
+                  <Compass className="w-3.5 h-3.5 text-coral-500" /> Quét thêm SP Trend mới
                 </button>
               </div>
             </div>
@@ -1767,8 +1774,81 @@ export function NicheRadarView({
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <>
+              {/* Mobile Card Stack (zero horizontal overflow on <768px) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {filteredTrendEntries.map(({ entry, platform }, idx) => {
+                  const { product, metrics } = entry;
+                  const platMeta = TREND_PLATFORM_META[platform];
+                  const trRank = metrics.trCurrent ?? product.trendingRank ?? idx + 1;
+                  const safeHref = /^https?:\/\//i.test(product.url || '') ? product.url : null;
+                  return (
+                    <article key={product.id} className="p-3.5 space-y-2.5">
+                      <div className="flex items-start gap-2.5">
+                        {product.imageUrl ? (
+                          <img
+                            src={product.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="w-12 h-12 rounded-xl object-cover bg-slate-100 border border-slate-200/70 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-400 shrink-0">
+                            <Flame className="w-5 h-5" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${platMeta.pillClass}`}>
+                              {platMeta.shortBadge} · #{trRank}
+                            </span>
+                            <span className="font-mono font-extrabold text-xs text-slate-900 tabular-nums shrink-0">
+                              {product.salePrice != null ? formatPrice(product.salePrice, product.currency) : 'Xem giá gốc'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onOpenProduct(product)}
+                            className="text-left text-xs font-bold text-slate-900 hover:text-coral-600 line-clamp-2 leading-snug"
+                          >
+                            {product.title}
+                          </button>
+                          <div className="text-[11px] text-slate-500 truncate">{entry.storeName}</div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {safeHref && (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
+                          >
+                            Link gốc <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onSelectForProfitCalc(product)}
+                          className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
+                        >
+                          <Calculator className="w-3 h-3" /> Tính lời
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onLaunchExperiment(product)}
+                          className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
+                        >
+                          <FlaskConical className="w-3 h-3" /> Test Ads
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                   <tr>
                     <th className="px-3.5 py-3 font-bold uppercase tracking-wider text-[10px]">Sàn &amp; Hạng</th>
@@ -1881,7 +1961,7 @@ export function NicheRadarView({
                                 href={safeHref}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="crh-btn-coral-soft px-2.5 py-1.5 text-[11px]"
+                                className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
                               >
                                 Link gốc <ExternalLink className="w-3 h-3" />
                               </a>
@@ -1911,6 +1991,7 @@ export function NicheRadarView({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       )}
@@ -2115,7 +2196,7 @@ export function NicheRadarView({
                             href={safeLanding}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="crh-btn-coral-soft px-2.5 py-1.5 text-[11px]"
+                            className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
                           >
                             Xem trang đích SP <ExternalLink className="w-3 h-3" />
                           </a>
@@ -2212,6 +2293,25 @@ export function NicheRadarView({
           </dl>
 
           <div className="px-4 py-2.5 bg-[var(--crh-surface-tonal)]/60 border-b border-[var(--crh-border)] space-y-2">
+            {canAutoFilterCatalog && smartCatalogFilter && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 text-[11px] text-emerald-900">
+                <span>
+                  Đang lọc đúng chủ đề <strong>&ldquo;{selectedNiche}&rdquo;</strong>:{' '}
+                  <strong className="font-mono">{smartMatchedCatalogEntries.length.toLocaleString('en-US')}</strong> /{' '}
+                  <span className="font-mono">{catalogEntries.length.toLocaleString('en-US')}</span> SP toàn catalog trong ngách.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSmartCatalogFilter(false);
+                    setPage(1);
+                  }}
+                  className="font-bold text-emerald-800 hover:underline shrink-0"
+                >
+                  Xem toàn bộ {catalogEntries.length.toLocaleString('en-US')} SP →
+                </button>
+              </div>
+            )}
             {/* Compact Inline Stores-in-Niche Ribbon */}
             {storesInScope.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -2470,7 +2570,166 @@ export function NicheRadarView({
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div>
+            {/* Mobile Card Layout (<768px) — avoids 917px horizontal table overflow on phones */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {pageEntries.map((entry) => {
+                const { product, metrics } = entry;
+                return (
+                  <article key={product.id} className="p-3.5 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      {product.imageUrl ? (
+                        <img
+                          src={product.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="w-12 h-12 rounded-xl object-cover bg-slate-100 border border-slate-200/70 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-300 shrink-0">
+                          <Package className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenProduct(product)}
+                          className="text-left text-xs font-bold text-slate-900 hover:text-coral-600 line-clamp-2 leading-snug"
+                        >
+                          {product.title}
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700 border border-cerulean-200/70 font-semibold">
+                            {entry.niche}
+                          </span>
+                          <span className="font-semibold text-slate-600 truncate max-w-[140px]">
+                            {entry.storeName}
+                          </span>
+                          <span className="font-mono font-bold text-slate-900 tabular-nums">
+                            {formatPrice(product.salePrice, product.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <SignalBadge signal={metrics.signal} />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAdsModalEntry(entry)}
+                          disabled={entry.linkedAdsCount === 0 && entry.storeAdsCount === 0}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-mono text-[10px] font-bold disabled:opacity-50 ${
+                            entry.linkedAdsCount > 0
+                              ? 'bg-coral-50 text-coral-700 border-coral-200/80'
+                              : entry.storeAdsCount > 0
+                                ? 'bg-cerulean-50 text-cerulean-700 border-cerulean-200/80'
+                                : 'bg-slate-50 text-slate-400 border-slate-200/70'
+                          }`}
+                        >
+                          <Megaphone className="w-3 h-3" aria-hidden />
+                          {entry.linkedAdsCount > 0
+                            ? `${entry.linkedAdsCount} Ads`
+                            : entry.storeAdsCount > 0
+                              ? `+${entry.storeAdsCount} shop`
+                              : '0 Ads'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-slate-500">
+                          <span>Rank bán (R)</span>
+                          <DeltaPill delta={metrics.rDelta7d ?? metrics.rDelta1d} />
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`font-mono text-sm font-extrabold tabular-nums ${
+                              metrics.rCurrent === null
+                                ? 'text-slate-300'
+                                : metrics.rCurrent <= topRankThreshold
+                                  ? 'text-coral-600'
+                                  : 'text-slate-800'
+                            }`}
+                          >
+                            {metrics.rCurrent !== null ? `#${metrics.rCurrent}` : '—'}
+                          </span>
+                          <RankSparkline
+                            values={[metrics.r14, metrics.r7, metrics.r3, metrics.r1, metrics.rCurrent]}
+                            stroke="#4A85C5"
+                            label="Biểu đồ R 14 ngày"
+                          />
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-slate-500">
+                          <span>Trending (TR)</span>
+                          <DeltaPill delta={metrics.trDelta7d ?? metrics.trDelta1d} />
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`font-mono text-sm font-extrabold tabular-nums ${
+                              metrics.trCurrent === null
+                                ? 'text-slate-300'
+                                : metrics.trCurrent <= topTrendingThreshold
+                                  ? 'text-coral-600'
+                                  : 'text-slate-800'
+                            }`}
+                          >
+                            {metrics.trCurrent !== null ? `#${metrics.trCurrent}` : '—'}
+                          </span>
+                          <RankSparkline
+                            values={[metrics.tr14, metrics.tr7, metrics.tr3, metrics.tr1, metrics.trCurrent]}
+                            stroke="#E24D2E"
+                            label="Biểu đồ TR 14 ngày"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openRankModal(entry)}
+                        className="crh-btn-secondary px-2.5 py-1 text-[11px]"
+                      >
+                        <Pencil className="w-3 h-3" aria-hidden />
+                        Sửa R/TR
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          title="Tính Unit Economics"
+                          onClick={() => onSelectForProfitCalc(product)}
+                          className="crh-btn-secondary px-2 py-1 text-[11px]"
+                        >
+                          <Calculator className="w-3 h-3" /> Lời
+                        </button>
+                        <button
+                          type="button"
+                          title="Chấm điểm cơ hội"
+                          onClick={() => onSelectForScoring(product)}
+                          className="crh-btn-secondary px-2 py-1 text-[11px]"
+                        >
+                          <Award className="w-3 h-3" /> Điểm
+                        </button>
+                        <button
+                          type="button"
+                          title="Tạo Campaign Test Ads"
+                          onClick={() => onLaunchExperiment(product)}
+                          className="crh-btn-secondary px-2 py-1 text-[11px]"
+                        >
+                          <FlaskConical className="w-3 h-3" /> Test
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                 <tr>
@@ -2639,7 +2898,7 @@ export function NicheRadarView({
                           <button
                             type="button"
                             onClick={() => openRankModal(entry)}
-                            className="crh-btn-coral-soft px-2 py-1 text-[10px]"
+                            className="crh-btn-secondary hover:border-coral-300 hover:text-coral-600 px-2 py-1 text-[10px]"
                           >
                             <Pencil className="w-3 h-3" aria-hidden />
                             Sửa R/TR
@@ -2680,6 +2939,7 @@ export function NicheRadarView({
                 })}
               </tbody>
             </table>
+            </div>
             {filteredEntries.length > PAGE_SIZE && (
               <div className="p-3.5 bg-slate-50/80 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
                 <div>
@@ -2907,6 +3167,9 @@ export function NicheRadarView({
                 Xem trước phân loại tín hiệu (Ngưỡng Top #{topRankThreshold} / #{topTrendingThreshold})
               </div>
               <p className="text-[11px] text-slate-800 font-medium">{livePreview.reason}</p>
+              <p className="text-[10px] text-slate-500">
+                Lưu ý: Các mốc nhập tay có ngày trong quá khứ (&gt;24h trước) chỉ lưu làm ghi chú lịch sử và không được tính là nguồn R/TR tin cậy.
+              </p>
             </div>
             <SignalBadge signal={livePreview.signal} />
           </div>

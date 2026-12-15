@@ -11,11 +11,13 @@ cd "$ROOT_DIR"
 PORT="${PORT:-3333}"
 REBUILD=0
 WITH_WORKER=1
+SKIP_MIGRATE=0
 
 for arg in "$@"; do
   case "$arg" in
     --rebuild) REBUILD=1 ;;
     --no-worker) WITH_WORKER=0 ;;
+    --skip-migrate) SKIP_MIGRATE=1 ;;
   esac
 done
 
@@ -24,6 +26,11 @@ if [[ -f ".crh/dev.env" ]]; then
   # shellcheck disable=SC1091
   source ".crh/dev.env"
   set +a
+fi
+
+if [[ "$SKIP_MIGRATE" -eq 0 && -n "${DATABASE_URL:-}" ]]; then
+  echo "[CRH Mac] Ensuring Postgres migrations are up to date..."
+  pnpm db:migrate
 fi
 
 # Detect active macOS LAN IP (Wi-Fi en0 or Ethernet en1)

@@ -106,6 +106,7 @@ export function AdsView({
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [expandedAiId, setExpandedAiId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [relinking, setRelinking] = useState(false);
 
   // Add Ad Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -158,15 +159,51 @@ export function AdsView({
     let winning = 0;
     let verified = 0;
     let analyzed = 0;
+    let linked = 0;
     for (const ad of ads) {
       if (ad.status === ObservationStatus.OBSERVED_ACTIVE) active++;
       const days = getActiveDays(ad);
       if (days != null && days >= 14) winning++;
       if (ad.evidenceStatus === EvidenceStatus.VERIFIED) verified++;
       if (ad.aiAnalysis?.counterAngles?.length) analyzed++;
+      if (ad.productId) linked++;
     }
-    return { total: ads.length, active, winning, verified, analyzed };
+    return { total: ads.length, active, winning, verified, analyzed, linked };
   }, [ads]);
+
+  const activeStores = useMemo(() => stores.filter((s) => !s.isArchived), [stores]);
+
+  const handleRelinkProducts = async () => {
+    setRelinking(true);
+    setDiscoverBanner(null);
+    try {
+      const res = await fetch('/api/ads/relink', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId }),
+      }).then((r) => r.json());
+      if (!res.success) {
+        setDiscoverBanner({ tone: 'err', text: apiErrorMessage(res.error) || 'Không thể liên kết quảng cáo với sản phẩm.' });
+        return;
+      }
+      if (Array.isArray(res.data?.ads)) {
+        onAdsRefreshed?.(res.data.ads);
+      }
+      const lp = res.data?.linkedProducts ?? 0;
+      const ls = res.data?.linkedStores ?? 0;
+      setDiscoverBanner({
+        tone: lp > 0 || ls > 0 ? 'ok' : 'warn',
+        text:
+          lp > 0 || ls > 0
+            ? `Đã tự động liên kết ${lp} quảng cáo với sản phẩm và ${ls} với store (theo URL trang đích).`
+            : `Đã quét ${res.data?.scannedAds ?? ads.length} mẫu quảng cáo — chưa tìm thấy thêm URL trang đích nào khớp sản phẩm đã crawl.`,
+      });
+    } catch (err) {
+      setDiscoverBanner({ tone: 'err', text: err instanceof Error ? err.message : 'Lỗi kết nối.' });
+    } finally {
+      setRelinking(false);
+    }
+  };
 
   const velocityClusters = useMemo(() => {
     return clusterAdsByVelocity(ads).filter(
@@ -447,20 +484,34 @@ export function AdsView({
               Tự động thu thập mẫu quảng cáo công khai từ Meta Ad Library / Google Ads Transparency, chấm điểm Hook 3 giây đầu và chuyển thẳng thành chiến dịch thử nghiệm đối trọng.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="crh-btn-primary px-4 py-2.5 text-xs shrink-0 self-start lg:self-auto"
-          >
-            <Plus className="w-4 h-4" /> Ghi nhận Ad thủ công
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-auto">
+            {ads.length > 0 && stats.linked < ads.length && (
+              <button
+                type="button"
+                disabled={relinking}
+                onClick={() => void handleRelinkProducts()}
+                title={`Đang liên kết ${stats.linked}/${ads.length} mẫu Ads với sản phẩm. Bấm để tự khớp URL trang đích với sản phẩm đã crawl.`}
+                className="crh-btn-secondary px-3.5 py-2.5 text-xs"
+              >
+                {relinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                {relinking ? 'Đang khớp...' : `Liên kết SP (${stats.linked}/${ads.length})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="crh-btn-primary px-4 py-2.5 text-xs"
+            >
+              <Plus className="w-4 h-4" /> Ghi nhận Ad thủ công
+            </button>
+          </div>
         </div>
 
         {/* Store quick-select chips */}
-        {stores.length > 0 && (
+        {activeStores.length > 0 && (
           <div className="relative z-10 flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="text-slate-500 font-medium mr-1">Chọn nhanh Store:</span>
-            {stores.slice(0, 8).map((s) => (
+            {activeStores.slice(0, 8).map((s) => (
               <button
                 key={s.id}
                 type="button"

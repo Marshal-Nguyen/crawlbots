@@ -212,6 +212,10 @@ export const ProductObservationSchema = z.object({
   estimatedMonthlyRevenue: z.number().finite().min(0).nullable().optional(),
   sourceMethod: z.string().optional(),
   recordedBy: z.string().optional(),
+  /** Wall-clock timestamp when this observation was entered (used to detect backdated manual R/TR). */
+  recordedAt: z.string().optional(),
+  /** True when a manual rank entry was backdated into the past (>24h before recordedAt). */
+  backdated: z.boolean().optional(),
   notes: z.string().optional(),
 });
 export type ProductObservation = z.infer<typeof ProductObservationSchema>;

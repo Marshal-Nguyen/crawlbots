@@ -25,6 +25,10 @@ import {
   ProductSchema,
   AdSchema,
   resolveCurrentRank,
+  classifyRankSourceKind,
+  canonicalProductUrlKey,
+  extractNormalizedHost,
+  experimentStatusToWorkflowState,
 } from '@crh/shared';
 import {
   calculateOpportunityScore,
@@ -35,6 +39,41 @@ import {
   ProfitScenarioResult,
 } from '@crh/analysis';
 
+
+export interface ProductsPageQuery {
+  page?: number;
+  limit?: number;
+  storeId?: string;
+  excludeStoreIds?: string[];
+  market?: string;
+  workflowState?: string;
+  search?: string;
+  onlyDiscounted?: boolean;
+  onlyWithVariants?: boolean;
+  onlyRanked?: boolean;
+  onlyShortlist?: boolean;
+  priceMin?: number | null;
+  priceMax?: number | null;
+  sort?:
+    | 'newest'
+    | 'launch_newest'
+    | 'tr_best'
+    | 'r_best'
+    | 'price_asc'
+    | 'price_desc'
+    | 'discount_desc'
+    | 'variants_desc'
+    | 'title_asc';
+  includeDemo?: boolean;
+}
+
+export interface ProductsPageResult {
+  items: Product[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
 
 export interface WorkspaceDeletedCounts {
   niches: number;
@@ -218,6 +257,8 @@ export interface CrawledProductInput {
 
 export interface RankSnapshotInput {
   observedAt: string;
+  recordedAt?: string;
+  backdated?: boolean;
   salesRank?: number | null;
   trendingRank?: number | null;
   rankScope?: 'shop' | 'niche' | 'category' | 'platform';
@@ -229,7 +270,21 @@ export interface RankSnapshotInput {
   dataMode?: ProductObservation['dataMode'];
 }
 
-const REPO_SCHEMA_REV = 'trend-series-2026-12-15-v5';
+const REPO_SCHEMA_REV = 'audit-fixes-2026-12-15-v6';
+const BACKDATE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+function computeBackdatedMeta(observedAtIso: string, rankSource?: string | null, explicitBackdated?: boolean, explicitRecordedAt?: string) {
+  const nowMs = Date.now();
+  const recordedAt = explicitRecordedAt || new Date(nowMs).toISOString();
+  const obsMs = Date.parse(observedAtIso);
+  const clampedObservedAt = Number.isFinite(obsMs) && obsMs > nowMs + 5 * 60 * 1000 ? new Date(nowMs).toISOString() : observedAtIso;
+  const effectiveObsMs = Date.parse(clampedObservedAt);
+  const isManual = classifyRankSourceKind(rankSource || 'manual') === 'manual';
+  const backdated =
+    explicitBackdated === true ||
+    (isManual && Number.isFinite(effectiveObsMs) && nowMs - effectiveObsMs > BACKDATE_GRACE_MS);
+  return { observedAt: clampedObservedAt, recordedAt, backdated: backdated ? true : undefined };
+}
 
 export class CommerceResearchRepository {
   readonly __repoRev = REPO_SCHEMA_REV;
@@ -543,6 +598,107 @@ export class CommerceResearchRepository {
     return list;
   }
 
+  async getProductsPage(
+    workspaceId: string,
+    query: ProductsPageQuery = {}
+  ): Promise<ProductsPageResult> {
+    const page = Math.max(1, Math.floor(Number(query.page) || 1));
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(query.limit) || 48)));
+    const excludeSet = query.excludeStoreIds?.length ? new Set(query.excludeStoreIds) : null;
+    const q = (query.search || '').trim().toLowerCase();
+
+    let list = this.products.filter((p) => p.workspaceId === workspaceId);
+    if (query.includeDemo === false) {
+      list = list.filter((p) => !p.isDemo && p.dataMode !== DataMode.DEMO);
+    }
+    if (query.storeId) {
+      if (query.storeId === 'NONE') list = list.filter((p) => !p.storeId);
+      else list = list.filter((p) => p.storeId === query.storeId);
+    }
+    if (excludeSet) {
+      list = list.filter((p) => !p.storeId || !excludeSet.has(p.storeId));
+    }
+    if (query.market) {
+      const m = query.market.toLowerCase();
+      list = list.filter((p) => p.market.toLowerCase() === m);
+    }
+    if (query.workflowState) {
+      list = list.filter((p) => p.workflowState === query.workflowState);
+    }
+    if (query.onlyDiscounted) {
+      list = list.filter((p) => p.originalPrice != null && p.salePrice != null && p.originalPrice > p.salePrice);
+    }
+    if (query.onlyWithVariants) {
+      list = list.filter((p) => (p.variants?.length || 0) > 0);
+    }
+    if (query.onlyRanked) {
+      list = list.filter((p) => {
+        const ranks = currentRanksOf(p);
+        return ranks.salesRank !== null || ranks.trendingRank !== null;
+      });
+    }
+    if (query.onlyShortlist) {
+      list = list.filter(
+        (p) =>
+          !!p.workflowState &&
+          p.workflowState !== ResearchWorkflowState.DISCOVERED &&
+          p.workflowState !== ResearchWorkflowState.REJECT
+      );
+    }
+    if (query.priceMin != null && Number.isFinite(query.priceMin)) {
+      list = list.filter((p) => p.salePrice != null && p.salePrice >= query.priceMin!);
+    }
+    if (query.priceMax != null && Number.isFinite(query.priceMax)) {
+      list = list.filter((p) => p.salePrice != null && p.salePrice <= query.priceMax!);
+    }
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.title.toLowerCase().includes(q) ||
+          (p.brand || '').toLowerCase().includes(q) ||
+          (p.category || '').toLowerCase().includes(q) ||
+          (p.storeName || '').toLowerCase().includes(q)
+      );
+    }
+
+    const updatedTs = (p: Product) => Date.parse(p.observations?.[0]?.observedAt || p.updatedAt || '') || 0;
+    const launchTs = (p: Product) => Date.parse(p.sourcePublishedAt || '') || -Infinity;
+    const discountOf = (p: Product) =>
+      p.originalPrice && p.salePrice != null && p.originalPrice > p.salePrice
+        ? 1 - p.salePrice / p.originalPrice
+        : 0;
+
+    list = [...list].sort((a, b) => {
+      switch (query.sort) {
+        case 'launch_newest':
+          return launchTs(b) - launchTs(a) || updatedTs(b) - updatedTs(a);
+        case 'tr_best':
+          return (currentRanksOf(a).trendingRank ?? Infinity) - (currentRanksOf(b).trendingRank ?? Infinity);
+        case 'r_best':
+          return (currentRanksOf(a).salesRank ?? Infinity) - (currentRanksOf(b).salesRank ?? Infinity);
+        case 'price_asc':
+          return (a.salePrice ?? Infinity) - (b.salePrice ?? Infinity);
+        case 'price_desc':
+          return (b.salePrice ?? -1) - (a.salePrice ?? -1);
+        case 'discount_desc':
+          return discountOf(b) - discountOf(a);
+        case 'variants_desc':
+          return (b.variants?.length || 0) - (a.variants?.length || 0);
+        case 'title_asc':
+          return a.title.localeCompare(b.title, 'vi');
+        case 'newest':
+        default:
+          return updatedTs(b) - updatedTs(a);
+      }
+    });
+
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const items = list.slice((safePage - 1) * limit, safePage * limit);
+    return { items, page: safePage, limit, total, totalPages };
+  }
+
   async getProductById(id: string, workspaceId?: string): Promise<Product | null> {
     const product = this.products.find((p) => p.id === id) || null;
     if (product && workspaceId && product.workspaceId !== workspaceId) {
@@ -771,11 +927,20 @@ export class CommerceResearchRepository {
       return null;
     }
 
+    const rawObservedAt = obs.observedAt || new Date().toISOString();
+    const hasRankInput = obs.salesRank != null || obs.trendingRank != null;
+    const rankSrc = obs.rankSource ?? (hasRankInput && ((obs as any).collectionMethod || 'manual') === 'manual' ? 'manual' : undefined);
+    const backdateMeta = hasRankInput
+      ? computeBackdatedMeta(rawObservedAt, rankSrc, obs.backdated, obs.recordedAt)
+      : { observedAt: rawObservedAt, recordedAt: obs.recordedAt, backdated: undefined };
+
     const newObs: ProductObservation = {
       id: uuidv4(),
       productId,
       workspaceId: this.products[idx].workspaceId,
-      observedAt: obs.observedAt || new Date().toISOString(),
+      observedAt: backdateMeta.observedAt,
+      ...(backdateMeta.recordedAt ? { recordedAt: backdateMeta.recordedAt } : {}),
+      ...(backdateMeta.backdated ? { backdated: true } : {}),
       sourceUrl: (obs as any).sourceUrl || this.products[idx].url || '',
       collectionMethod: (obs as any).collectionMethod || 'manual',
       parserVersion: '1.0',
@@ -791,7 +956,7 @@ export class CommerceResearchRepository {
       salesRank: obs.salesRank ?? null,
       trendingRank: obs.trendingRank ?? null,
       rankScope: obs.rankScope,
-      rankSource: obs.rankSource,
+      rankSource: rankSrc,
       ...rankCheckFields(obs),
       estimatedDailySales: obs.estimatedDailySales ?? null,
       estimatedMonthlyRevenue: obs.estimatedMonthlyRevenue ?? null,
@@ -846,11 +1011,19 @@ export class CommerceResearchRepository {
     for (const snap of snapshots) {
       const targetTs = Date.parse(snap.observedAt);
       if (!Number.isFinite(targetTs)) continue;
+      const rankSource = snap.rankSource || 'manual';
+      const backdateMeta = computeBackdatedMeta(
+        new Date(targetTs).toISOString(),
+        rankSource,
+        snap.backdated,
+        snap.recordedAt
+      );
+      const effectiveTs = Date.parse(backdateMeta.observedAt);
       const matchIdx = existingObs.findIndex(
         (o) =>
           o.collectionMethod === 'manual' &&
-          Math.abs(Date.parse(o.observedAt) - targetTs) <= SIX_HOURS_MS &&
-          (o.rankSource || 'manual') === (snap.rankSource || 'manual')
+          Math.abs(Date.parse(o.observedAt) - effectiveTs) <= SIX_HOURS_MS &&
+          (o.rankSource || 'manual') === rankSource
       );
       if (matchIdx !== -1) {
         const prev = existingObs[matchIdx]!;
@@ -859,7 +1032,9 @@ export class CommerceResearchRepository {
           salesRank: snap.salesRank != null ? snap.salesRank : prev.salesRank ?? null,
           trendingRank: snap.trendingRank != null ? snap.trendingRank : prev.trendingRank ?? null,
           rankScope: snap.rankScope || prev.rankScope || 'shop',
-          rankSource: snap.rankSource || prev.rankSource || 'manual',
+          rankSource: rankSource || prev.rankSource || 'manual',
+          recordedAt: backdateMeta.recordedAt,
+          ...(backdateMeta.backdated ? { backdated: true } : {}),
           ...rankCheckFields(snap),
           notes: snap.notes || prev.notes,
           recordedBy,
@@ -869,7 +1044,9 @@ export class CommerceResearchRepository {
           id: uuidv4(),
           productId,
           workspaceId: product.workspaceId,
-          observedAt: new Date(targetTs).toISOString(),
+          observedAt: backdateMeta.observedAt,
+          recordedAt: backdateMeta.recordedAt,
+          ...(backdateMeta.backdated ? { backdated: true } : {}),
           sourceUrl: product.url || '',
           collectionMethod: 'manual',
           parserVersion: '1.0',
@@ -884,7 +1061,7 @@ export class CommerceResearchRepository {
           salesRank: snap.salesRank ?? null,
           trendingRank: snap.trendingRank ?? null,
           rankScope: snap.rankScope || 'shop',
-          rankSource: snap.rankSource || 'manual',
+          rankSource,
           ...rankCheckFields(snap),
           sourceMethod: 'rank_snapshot',
           dataMode: snap.dataMode || DataMode.USER_ENTERED,
@@ -1068,13 +1245,105 @@ export class CommerceResearchRepository {
     return null;
   }
 
+  async relinkAdsToProducts(
+    workspaceId: string,
+    actor = 'Auto-Link'
+  ): Promise<{ scannedAds: number; linkedProducts: number; linkedStores: number }> {
+    const wsProducts = this.products.filter((p) => p.workspaceId === workspaceId);
+    const wsStores = this.stores.filter((s) => s.workspaceId === workspaceId);
+    const productByUrlKey = new Map<string, Product>();
+    for (const p of wsProducts) {
+      const key = canonicalProductUrlKey(p.url);
+      if (key && !productByUrlKey.has(key)) productByUrlKey.set(key, p);
+    }
+    const storeByHost = new Map<string, Store>();
+    for (const s of wsStores) {
+      const host = (s.domain || extractNormalizedHost(s.url) || '').toLowerCase().replace(/^www\./, '');
+      if (host && !storeByHost.has(host)) storeByHost.set(host, s);
+    }
+
+    let scannedAds = 0;
+    let linkedProducts = 0;
+    let linkedStores = 0;
+    const now = new Date().toISOString();
+
+    for (let i = 0; i < this.ads.length; i++) {
+      const ad = this.ads[i]!;
+      if (ad.workspaceId !== workspaceId) continue;
+      scannedAds++;
+      let nextProductId = ad.productId;
+      let nextStoreId = ad.storeId;
+
+      if (!nextProductId && ad.landingUrl) {
+        const key = canonicalProductUrlKey(ad.landingUrl);
+        const match = key ? productByUrlKey.get(key) : undefined;
+        if (match) {
+          nextProductId = match.id;
+          if (!nextStoreId && match.storeId) nextStoreId = match.storeId;
+        }
+      }
+      if (!nextStoreId && ad.landingUrl) {
+        const host = extractNormalizedHost(ad.landingUrl);
+        const matchStore = host ? storeByHost.get(host) : undefined;
+        if (matchStore) nextStoreId = matchStore.id;
+      }
+
+      if (nextProductId !== ad.productId || nextStoreId !== ad.storeId) {
+        if (nextProductId && !ad.productId) linkedProducts++;
+        if (nextStoreId && !ad.storeId) linkedStores++;
+        this.ads[i] = {
+          ...ad,
+          productId: nextProductId,
+          storeId: nextStoreId,
+          updatedAt: now,
+        };
+      }
+    }
+
+    if (linkedProducts > 0 || linkedStores > 0) {
+      await this.logAudit({
+        workspaceId,
+        userName: actor,
+        action: 'RELINK_ADS_PRODUCTS',
+        entityType: 'ad',
+        details: `Tự động liên kết ${linkedProducts} quảng cáo với sản phẩm và ${linkedStores} với store (trên ${scannedAds} mẫu).`,
+      });
+    }
+    return { scannedAds, linkedProducts, linkedStores };
+  }
+
   async createAd(data: Omit<Ad, 'id' | 'createdAt' | 'updatedAt'>): Promise<Ad> {
     const now = new Date().toISOString();
     if(!await this.getWorkspaceById(data.workspaceId))throw new Error('Workspace không tồn tại');
     if(data.storeId&&!await this.getStoreById(data.storeId,data.workspaceId))throw new Error('Store không thuộc workspace');
     if(data.productId&&!await this.getProductById(data.productId,data.workspaceId))throw new Error('Sản phẩm không thuộc workspace');
+    let resolvedProductId = data.productId;
+    let resolvedStoreId = data.storeId;
+    if (!resolvedProductId && data.landingUrl) {
+      const targetKey = canonicalProductUrlKey(data.landingUrl);
+      if (targetKey) {
+        const matched = this.products.find(
+          (p) => p.workspaceId === data.workspaceId && canonicalProductUrlKey(p.url) === targetKey
+        );
+        if (matched) {
+          resolvedProductId = matched.id;
+          if (!resolvedStoreId && matched.storeId) resolvedStoreId = matched.storeId;
+        }
+      }
+    }
+    if (!resolvedStoreId && data.landingUrl) {
+      const host = extractNormalizedHost(data.landingUrl);
+      if (host) {
+        const matchedStore = this.stores.find(
+          (s) => s.workspaceId === data.workspaceId && (s.domain || '').toLowerCase().replace(/^www\./, '') === host
+        );
+        if (matchedStore) resolvedStoreId = matchedStore.id;
+      }
+    }
     const ad: Ad = {
       ...data,
+      productId: resolvedProductId,
+      storeId: resolvedStoreId,
       id: uuidv4(),
       status: data.status || ObservationStatus.UNKNOWN,
       evidenceStatus: data.evidenceStatus || EvidenceStatus.UNVERIFIED,
@@ -1282,15 +1551,8 @@ export class CommerceResearchRepository {
       this.scorecards.unshift(record);
     }
 
-    // Update product completenessScore to reflect scorecard progress if product exists
-    const prodIdx = this.products.findIndex((p) => p.id === productId);
-    if (prodIdx !== -1) {
-      this.products[prodIdx] = {
-        ...this.products[prodIdx],
-        completenessScore: result.completenessPercent,
-        updatedAt: now,
-      };
-    }
+    // Keep product.completenessScore (crawl/profile completeness) separate from scorecard.result.completenessPercent
+    // (opportunity criteria coverage) so partial scoring never clobbers product profile completeness.
 
     await this.logAudit({
       workspaceId,
@@ -1392,6 +1654,28 @@ export class CommerceResearchRepository {
     return list;
   }
 
+  private syncProductWorkflowFromExperiment(exp: Experiment, actor: string) {
+    if (!exp.productId) return;
+    const prodIdx = this.products.findIndex((p) => p.id === exp.productId && p.workspaceId === exp.workspaceId);
+    if (prodIdx === -1) return;
+    const prevProduct = this.products[prodIdx]!;
+    const targetState = experimentStatusToWorkflowState(exp.status, prevProduct.workflowState);
+    if (!targetState || targetState === prevProduct.workflowState) return;
+    const now = new Date().toISOString();
+    const label = exp.campaignName || exp.productTitle || exp.id.slice(0, 8);
+    const reason = `Đồng bộ từ thử nghiệm "${label}" (${exp.status})`;
+    const decisionLog = [
+      { at: now, by: actor, from: prevProduct.workflowState, to: targetState, reason },
+      ...(prevProduct.decisionLog || []),
+    ].slice(0, 50);
+    this.products[prodIdx] = {
+      ...prevProduct,
+      workflowState: targetState,
+      decisionLog,
+      updatedAt: now,
+    };
+  }
+
   async createExperiment(data: Omit<Experiment, 'id' | 'createdAt' | 'updatedAt'>): Promise<Experiment> {
     if (!(await this.getWorkspaceById(data.workspaceId))) throw new Error('Workspace không tồn tại');
     const exp: Experiment = {
@@ -1402,6 +1686,7 @@ export class CommerceResearchRepository {
       updatedAt: new Date().toISOString(),
     };
     this.experiments.unshift(exp);
+    this.syncProductWorkflowFromExperiment(exp, exp.owner || 'Researcher');
     await this.logAudit({
       workspaceId: exp.workspaceId,
       userName: exp.owner,
@@ -1413,15 +1698,24 @@ export class CommerceResearchRepository {
     return exp;
   }
 
-  async updateExperiment(id: string, updates: Partial<Experiment>): Promise<Experiment | null> {
+  async updateExperiment(
+    id: string,
+    updates: Partial<Experiment>,
+    _syncProductId?: string
+  ): Promise<Experiment | null> {
     const idx = this.experiments.findIndex((e) => e.id === id);
     if (idx === -1) return null;
-    this.experiments[idx] = {
-      ...this.experiments[idx],
+    const prev = this.experiments[idx]!;
+    const updated: Experiment = {
+      ...prev,
       ...updates,
       updatedAt: new Date().toISOString(),
     };
-    return this.experiments[idx];
+    this.experiments[idx] = updated;
+    if (updates.status !== undefined || updates.productId !== undefined) {
+      this.syncProductWorkflowFromExperiment(updated, updated.owner || 'Researcher');
+    }
+    return updated;
   }
 
   async deleteExperiment(id: string, workspaceId: string, actor = 'Researcher'): Promise<boolean> {

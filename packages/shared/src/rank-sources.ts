@@ -113,6 +113,8 @@ export function isTrustedTrendRankSource(source?: string | null, standardized = 
 
 export interface RankObservationLike {
   observedAt: string;
+  recordedAt?: string | null;
+  backdated?: boolean | null;
   salesRank?: number | null;
   trendingRank?: number | null;
   rankSource?: string | null;
@@ -120,6 +122,28 @@ export interface RankObservationLike {
   trendingRankSource?: string | null;
   salesRankChecked?: boolean | null;
   trendingRankChecked?: boolean | null;
+}
+
+const BACKDATE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Manual R/TR entries backdated into the past (>24h before recordedAt) are kept only as
+ * historical notes and are NOT trusted as verified rank evidence.
+ */
+export function isBackdatedManualRank(obs: RankObservationLike, field?: 'salesRank' | 'trendingRank'): boolean {
+  if (obs.backdated === true) return true;
+  const source =
+    field === 'trendingRank'
+      ? obs.trendingRankSource || obs.rankSource
+      : field === 'salesRank'
+        ? obs.rankSource
+        : obs.rankSource || obs.trendingRankSource;
+  if (classifyRankSourceKind(source) !== 'manual') return false;
+  if (!obs.recordedAt) return false;
+  const observedTs = Date.parse(obs.observedAt);
+  const recordedTs = Date.parse(obs.recordedAt);
+  if (!Number.isFinite(observedTs) || !Number.isFinite(recordedTs)) return false;
+  return recordedTs - observedTs > BACKDATE_GRACE_MS;
 }
 
 export interface CurrentRank {
@@ -151,9 +175,10 @@ export function resolveCurrentRank(observations: readonly RankObservationLike[] 
     const value = positiveRank(o[field]);
     const source = field === 'trendingRank' ? o.trendingRankSource || o.rankSource || null : o.rankSource || null;
     const trusted =
-      field === 'salesRank'
+      !isBackdatedManualRank(o, field) &&
+      (field === 'salesRank'
         ? isTrustedSalesRankSource(source, typeof o.salesRankChecked === 'boolean')
-        : isTrustedTrendRankSource(source, typeof o.trendingRankChecked === 'boolean');
+        : isTrustedTrendRankSource(source, typeof o.trendingRankChecked === 'boolean'));
     if (value !== null && trusted) return { value, observedAt: o.observedAt, source, dropped: false };
     const checked = field === 'salesRank' ? o.salesRankChecked : o.trendingRankChecked;
     if (checked && value === null) return { value: null, observedAt: o.observedAt, source, dropped: true };

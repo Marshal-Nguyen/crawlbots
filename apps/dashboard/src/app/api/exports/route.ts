@@ -102,7 +102,7 @@ async function GETHandler(req: Request) {
         { key: 'salePrice', label: 'Giá bán' },
         { key: 'opportunityScore', label: 'Điểm cơ hội (/5.0)' },
         { key: 'statusLabel', label: 'Trạng thái đánh giá' },
-        { key: 'completenessPercent', label: 'Độ đầy đủ dữ liệu (%)' },
+        { key: 'completenessPercent', label: 'Tiêu chí chấm điểm (%)' },
         { key: 'assessedBy', label: 'Người chấm' },
         { key: 'assessedAt', label: 'Thời điểm chấm' },
         { key: 'dataMode', label: 'Chế độ dữ liệu' },

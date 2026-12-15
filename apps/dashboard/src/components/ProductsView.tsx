@@ -103,7 +103,12 @@ interface ProductsViewProps {
   /** One-shot occasion filter requested by another screen (e.g. Overview "Dịp sắp tới"). */
   occasionIntent?: OccasionId | null;
   onOccasionIntentConsumed?: () => void;
+  /** One-shot search query requested by Global Search ("Xem tất cả"). */
+  searchIntent?: string | null;
+  onSearchIntentConsumed?: () => void;
 }
+
+const SERVER_PAGINATION_THRESHOLD = 200;
 
 /** Shortlist = the team has moved the product past discovery and has not rejected it (same rule as Compare). */
 const isShortlisted = (p: Product) =>
@@ -155,6 +160,8 @@ export function ProductsView({
   hiddenAddOnCount = 0,
   occasionIntent,
   onOccasionIntentConsumed,
+  searchIntent,
+  onSearchIntentConsumed,
 }: ProductsViewProps) {
   // Filtering & Exploration State
   const [search, setSearch] = useState('');
@@ -174,6 +181,7 @@ export function ProductsView({
   const [onlyPersonalised, setOnlyPersonalised] = useState(false);
   const [onlyRanked, setOnlyRanked] = useState(false);
   const [onlyShortlist, setOnlyShortlist] = useState(false);
+  const [showArchivedStores, setShowArchivedStores] = useState(false);
   const [priceMin, setPriceMin] = useState('');
   const [priceMax, setPriceMax] = useState('');
 
@@ -274,10 +282,18 @@ export function ProductsView({
     onOccasionIntentConsumed?.();
   }, [occasionIntent, onOccasionIntentConsumed]);
 
+  // Apply a search query requested by Global Search ("Xem tất cả")
+  useEffect(() => {
+    if (!searchIntent) return;
+    setSearch(searchIntent);
+    setPage(1);
+    onSearchIntentConsumed?.();
+  }, [searchIntent, onSearchIntentConsumed]);
+
   // Reset pagination whenever filters change
   useEffect(() => {
     setPage(1);
-  }, [search, selectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, priceMin, priceMax, sortBy]);
+  }, [search, selectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, showArchivedStores, priceMin, priceMax, sortBy]);
 
   const storeNameMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -292,6 +308,13 @@ export function ProductsView({
       : 0;
 
   const storeById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
+  const archivedStoreIds = useMemo(
+    () => new Set(stores.filter((s) => s.isArchived).map((s) => s.id)),
+    [stores]
+  );
+  const activeStoresCount = stores.length - archivedStoreIds.size;
+  const effectiveShowArchived =
+    showArchivedStores || (selectedStore !== 'ALL' && archivedStoreIds.has(selectedStore));
   const { thresholds: rankThresholds } = useRankThresholds(workspaceId);
 
   // Enrich with computed group, niche and dual-rank metrics once per product list change
@@ -326,9 +349,18 @@ export function ProductsView({
           hasRank: e.rankMetrics.rCurrent !== null || e.rankMetrics.trCurrent !== null,
           isWinning: e.rankMetrics.signal === 'winning',
         })),
-        defaultCurrency
+        defaultCurrency,
+        { includeArchived: effectiveShowArchived }
       ),
-    [stores, enriched, defaultCurrency]
+    [stores, enriched, defaultCurrency, effectiveShowArchived]
+  );
+
+  const visibleCatalogCount = useMemo(
+    () =>
+      effectiveShowArchived
+        ? products.length
+        : products.filter((p) => !p.storeId || !archivedStoreIds.has(p.storeId)).length,
+    [products, archivedStoreIds, effectiveShowArchived]
   );
 
   const storeSummaryById = useMemo(
@@ -347,6 +379,7 @@ export function ProductsView({
     const counts = new Map<string, number>();
     let baseTotal = 0;
     for (const item of enriched) {
+      if (!effectiveShowArchived && item.product.storeId && archivedStoreIds.has(item.product.storeId)) continue;
       if (effectiveSelectedStore !== 'ALL' && item.storeKey !== effectiveSelectedStore) continue;
       if (selectedMarket !== 'ALL' && item.product.market !== selectedMarket) continue;
       baseTotal++;
@@ -358,13 +391,14 @@ export function ProductsView({
       return b[1] - a[1];
     });
     return { total: baseTotal, groups: sortedGroups };
-  }, [enriched, effectiveSelectedStore, selectedMarket]);
+  }, [enriched, effectiveSelectedStore, selectedMarket, effectiveShowArchived, archivedStoreIds]);
 
   // Occasion / recipient counts in the same Store + Market scope, so the selects only offer what exists
   const facetCounts = useMemo(() => {
     const occasions = new Map<OccasionId, number>();
     const recipients = new Map<RecipientId, number>();
     for (const item of enriched) {
+      if (!effectiveShowArchived && item.product.storeId && archivedStoreIds.has(item.product.storeId)) continue;
       if (effectiveSelectedStore !== 'ALL' && item.storeKey !== effectiveSelectedStore) continue;
       if (selectedMarket !== 'ALL' && item.product.market !== selectedMarket) continue;
       for (const o of item.facets.occasions) occasions.set(o, (occasions.get(o) || 0) + 1);
@@ -372,7 +406,7 @@ export function ProductsView({
     }
     const byCount = <K,>(m: Map<K, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
     return { occasions: byCount(occasions), recipients: byCount(recipients) };
-  }, [enriched, effectiveSelectedStore, selectedMarket]);
+  }, [enriched, effectiveSelectedStore, selectedMarket, effectiveShowArchived, archivedStoreIds]);
 
   // Filtered & sorted list
   const filtered = useMemo(() => {
@@ -380,6 +414,7 @@ export function ProductsView({
     const min = priceMin.trim() === '' ? null : Number(priceMin);
     const max = priceMax.trim() === '' ? null : Number(priceMax);
     const list = enriched.filter(({ product: p, storeKey, group, discount, store, facets, rankMetrics }) => {
+      if (!effectiveShowArchived && p.storeId && archivedStoreIds.has(p.storeId)) return false;
       if (effectiveSelectedStore !== 'ALL' && storeKey !== effectiveSelectedStore) return false;
       if (selectedGroup !== 'ALL' && group !== selectedGroup) return false;
       if (selectedMarket !== 'ALL' && p.market !== selectedMarket) return false;
@@ -431,7 +466,7 @@ export function ProductsView({
       }
     });
     return list;
-  }, [enriched, search, effectiveSelectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, priceMin, priceMax, sortBy]);
+  }, [enriched, search, effectiveSelectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, effectiveShowArchived, archivedStoreIds, priceMin, priceMax, sortBy]);
 
   // Grouped filtered items per store for "Theo Store" mode (preserving store ordering)
   const groupedByStore = useMemo(() => {
@@ -454,9 +489,150 @@ export function ProductsView({
     return sections;
   }, [filtered, storeSummaries]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const useServerPagination =
+    Boolean(workspaceId) && viewMode !== 'by_store' && products.length >= SERVER_PAGINATION_THRESHOLD;
+
+  const [serverPageState, setServerPageState] = useState<{
+    items: Product[];
+    page: number;
+    total: number;
+    totalPages: number;
+    loading: boolean;
+    error: string;
+    ready: boolean;
+  }>({ items: [], page: 1, total: 0, totalPages: 1, loading: false, error: '', ready: false });
+
+  // Fetch paginated slice from Postgres when workspace catalog is large (avoids sorting 12k+ rows in React)
+  useEffect(() => {
+    if (!useServerPagination) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setServerPageState((prev) => ({ ...prev, loading: true, error: '' }));
+      try {
+        const params = new URLSearchParams({
+          workspaceId,
+          page: String(page),
+          limit: String(PAGE_SIZE),
+          sort: sortBy,
+          excludeAddOns: '1',
+        });
+        if (effectiveSelectedStore !== 'ALL') params.set('storeId', effectiveSelectedStore);
+        if (effectiveShowArchived) params.set('includeArchivedStores', '1');
+        if (selectedMarket !== 'ALL') params.set('market', selectedMarket);
+        if (selectedState !== 'ALL') params.set('workflowState', selectedState);
+        if (selectedGroup !== 'ALL') params.set('group', selectedGroup);
+        if (selectedOccasion !== 'ALL') params.set('occasion', selectedOccasion);
+        if (selectedRecipient !== 'ALL') params.set('recipient', selectedRecipient);
+        if (onlyDiscounted) params.set('onlyDiscounted', '1');
+        if (onlyWithVariants) params.set('onlyWithVariants', '1');
+        if (onlyPersonalised) params.set('onlyPersonalised', '1');
+        if (onlyRanked) params.set('onlyRanked', '1');
+        if (onlyShortlist) params.set('onlyShortlist', '1');
+        if (priceMin.trim() !== '') params.set('priceMin', priceMin.trim());
+        if (priceMax.trim() !== '') params.set('priceMax', priceMax.trim());
+        if (search.trim() !== '') params.set('search', search.trim());
+
+        const res = await fetch(`/api/products?${params.toString()}`, { signal: controller.signal });
+        const json = await res.json();
+        if (controller.signal.aborted) return;
+        if (!res.ok || !json?.success) {
+          throw new Error(json?.error?.message || json?.error || `HTTP ${res.status}`);
+        }
+        const pg = json.pagination || { page, total: (json.data || []).length, totalPages: 1 };
+        setServerPageState({
+          items: json.data || [],
+          page: pg.page || page,
+          total: pg.total ?? 0,
+          totalPages: pg.totalPages || 1,
+          loading: false,
+          error: '',
+          ready: true,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setServerPageState((prev) => ({
+          ...prev,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Không thể tải trang sản phẩm.',
+          ready: false,
+        }));
+      }
+    }, search.trim() || priceMin.trim() || priceMax.trim() ? 220 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    useServerPagination,
+    workspaceId,
+    page,
+    sortBy,
+    effectiveSelectedStore,
+    effectiveShowArchived,
+    selectedMarket,
+    selectedState,
+    selectedGroup,
+    selectedOccasion,
+    selectedRecipient,
+    onlyDiscounted,
+    onlyWithVariants,
+    onlyPersonalised,
+    onlyRanked,
+    onlyShortlist,
+    priceMin,
+    priceMax,
+    search,
+  ]);
+
+  // Keep server-paginated rows immediately synced when local mutations (star/edit/delete) update `products`
+  useEffect(() => {
+    if (!useServerPagination || !serverPageState.ready) return;
+    const byId = new Map(products.map((p) => [p.id, p]));
+    setServerPageState((prev) => {
+      let changed = false;
+      const nextItems: Product[] = [];
+      for (const item of prev.items) {
+        const fresh = byId.get(item.id);
+        if (!fresh) {
+          changed = true;
+          continue;
+        }
+        if (fresh !== item) changed = true;
+        nextItems.push(fresh);
+      }
+      return changed ? { ...prev, items: nextItems } : prev;
+    });
+  }, [products, useServerPagination, serverPageState.ready]);
+
+  const enrichProduct = (p: Product) => {
+    const st = p.storeId ? storeById.get(p.storeId) : undefined;
+    return {
+      product: p,
+      storeKey: st ? st.id : 'NONE',
+      group: classifyProductGroup(p.title, p.category),
+      niche: classifyProductNiche(p, st, customNiches),
+      rankMetrics: extractDualRankMetrics(p, { thresholds: rankThresholds }),
+      facets: computeProductFacets(p),
+      discount: discountOf(p),
+      store: storeName(p),
+      updatedTs: Date.parse(p.observations?.[0]?.observedAt || p.updatedAt || '') || 0,
+      launchTs: Date.parse(p.sourcePublishedAt || '') || 0,
+    };
+  };
+
+  const serverEnrichedPageItems = useMemo(
+    () => (useServerPagination && serverPageState.ready ? serverPageState.items.map(enrichProduct) : null),
+    [useServerPagination, serverPageState.ready, serverPageState.items, storeById, storeNameMap, customNiches, rankThresholds]
+  );
+
+  const isServerPageActive = Boolean(serverEnrichedPageItems);
+  const displayTotal = isServerPageActive ? serverPageState.total : filtered.length;
+  const totalPages = isServerPageActive
+    ? serverPageState.totalPages
+    : Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pageItems = serverEnrichedPageItems ?? filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const toggleCompare = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -847,12 +1023,32 @@ export function ProductsView({
   return (
     <div className="space-y-4">
       {/* Store Switcher Strip: 1-click isolation per competitor store with live SKU & pricing KPIs */}
-      {storeSummaries.length > 0 && products.length > 0 && (
+      {(storeSummaries.length > 0 || archivedStoreIds.size > 0) && products.length > 0 && (
         <section aria-label="Chia kho sản phẩm theo Store" className="crh-card p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 flex-wrap">
               <StoreIcon className="w-4 h-4 text-coral-500 shrink-0" aria-hidden />
               <span>Chia theo Store ({storeSummaries.filter((s) => !s.isUnassigned).length} store)</span>
+              {archivedStoreIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (effectiveShowArchived && selectedStore !== 'ALL' && archivedStoreIds.has(selectedStore)) {
+                      setSelectedStore('ALL');
+                    }
+                    setShowArchivedStores((v) => !v);
+                  }}
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold transition-colors ${
+                    effectiveShowArchived
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  {effectiveShowArchived
+                    ? `Đang hiện ${archivedStoreIds.size} store đã lưu trữ · Ẩn`
+                    : `+${archivedStoreIds.size} đã lưu trữ`}
+                </button>
+              )}
               <span className="text-[11px] font-normal text-slate-500 hidden sm:inline">
                 · Chọn 1 đối thủ để tách riêng tệp sản phẩm hoặc chuyển chế độ xem &ldquo;Theo Store&rdquo;
               </span>
@@ -890,7 +1086,7 @@ export function ProductsView({
                       : 'bg-white text-slate-700 border border-slate-200'
                   }`}
                 >
-                  {products.length.toLocaleString('en-US')}
+                  {visibleCatalogCount.toLocaleString('en-US')}
                 </span>
               </div>
               <div
@@ -898,7 +1094,7 @@ export function ProductsView({
                   effectiveSelectedStore === 'ALL' ? 'text-slate-300' : 'text-slate-500'
                 }`}
               >
-                {stores.length} store · Toàn kho
+                {effectiveShowArchived ? stores.length : activeStoresCount} store · Toàn kho
               </div>
             </button>
 
@@ -928,6 +1124,15 @@ export function ProductsView({
                           }`}
                         >
                           CÔNG TY
+                        </span>
+                      )}
+                      {st.isArchived && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
+                            isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          LƯU TRỮ
                         </span>
                       )}
                     </div>
@@ -1073,11 +1278,13 @@ export function ProductsView({
               onChange={(e) => setSelectedStore(e.target.value)}
               className="crh-select py-2 px-3 max-w-[190px]"
             >
-              <option value="ALL">Tất cả store ({stores.length})</option>
+              <option value="ALL">
+                Tất cả store ({effectiveShowArchived ? stores.length : activeStoresCount})
+              </option>
               {storeSummaries.map((st) => (
                 <option key={st.id} value={st.id}>
                   {st.isOwnStore ? '★ ' : ''}
-                  {st.name} ({st.count})
+                  {st.name}{st.isArchived ? ' [Lưu trữ]' : ''} ({st.count})
                 </option>
               ))}
             </select>
@@ -1355,9 +1562,14 @@ export function ProductsView({
               <>
                 Hiển thị{' '}
                 <strong className="font-mono text-slate-900">
-                  {filtered.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)}
+                  {displayTotal === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, displayTotal)}
                 </strong>{' '}
-                trong <strong className="font-mono text-slate-900">{filtered.length.toLocaleString('en-US')}</strong> sản phẩm
+                trong <strong className="font-mono text-slate-900">{displayTotal.toLocaleString('en-US')}</strong> sản phẩm
+                {useServerPagination && (
+                  <span className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono text-slate-500">
+                    {serverPageState.loading ? 'Đang tải trang...' : 'Phân trang máy chủ'}
+                  </span>
+                )}
               </>
             )}
             {hiddenAddOnCount > 0 && (
@@ -1368,7 +1580,7 @@ export function ProductsView({
                 {' '}· đã ẩn {hiddenAddOnCount.toLocaleString('en-US')} phụ kiện/dịch vụ
               </span>
             )}
-            {filtered.length > 0 && (
+            {displayTotal > 0 && (
               <button
                 type="button"
                 onClick={exportFilteredCsv}
@@ -1428,7 +1640,7 @@ export function ProductsView({
             <Plus className="w-4 h-4" /> Thêm Sản phẩm Đầu tiên
           </button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : displayTotal === 0 && !serverPageState.loading ? (
         <div className="crh-card p-10 text-center space-y-3">
           <h3 className="text-sm font-bold text-slate-900">
             Không có sản phẩm nào khớp bộ lọc hiện tại

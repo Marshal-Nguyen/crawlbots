@@ -1013,9 +1013,9 @@ export function CompetitorDashboard({
                           ? onSelectForProfitCalc(entry.product)
                           : onNavigate('profit-calc')
                       }
-                      className="crh-btn-coral-soft px-3.5 py-1.5 text-xs"
+                      className="crh-btn-secondary px-3.5 py-1.5 text-xs"
                     >
-                      <Calculator className="w-3.5 h-3.5" aria-hidden />
+                      <Calculator className="w-3.5 h-3.5 text-[var(--crh-ink-muted)]" aria-hidden />
                       Tính lợi nhuận
                     </button>
                   </div>
@@ -1435,8 +1435,8 @@ export function CompetitorDashboard({
           {/* 3. Physical Folder-Tabbed Intelligence Table (Dribbble floating white folder tab on studio canvas) */}
           <section className="space-y-0">
             {/* Folder Tab Row sitting directly on the #ECEEF2 studio canvas */}
-            <div className="flex items-end justify-between gap-2 px-1">
-              <div className="flex items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 px-1">
+              <div className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {(
                   [
                     ['signals', `Tín hiệu R/TR (${fallbackTopEntries.length})`],
@@ -1456,7 +1456,7 @@ export function CompetitorDashboard({
                         setTableTab(id);
                         setExpandedRowId(null);
                       }}
-                      className={`px-4 py-2.5 rounded-t-[16px] text-xs whitespace-nowrap transition-colors ${
+                      className={`shrink-0 px-3.5 sm:px-4 py-2.5 rounded-t-[16px] text-xs whitespace-nowrap transition-colors ${
                         active
                           ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] font-bold border-t border-x border-[var(--crh-border)] relative z-10 -mb-px'
                           : 'text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)] font-medium pb-2.5'
@@ -1467,12 +1467,12 @@ export function CompetitorDashboard({
                   );
                 })}
               </div>
-              <div className="mb-2 mr-1 flex items-center gap-3 shrink-0">
+              <div className="pb-1.5 sm:mb-1.5 sm:pb-0 mr-1 flex items-center justify-end gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={downloadDigest}
                   title="Tải bản tin tuần (Markdown): ra mắt, vào/tăng hạng R/TR, đổi giá, đối thủ cùng tung, dịp sắp tới"
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)]"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] whitespace-nowrap"
                 >
                   <Download className="w-3 h-3" aria-hidden />
                   Bản tin tuần
@@ -1480,7 +1480,7 @@ export function CompetitorDashboard({
                 <button
                   type="button"
                   onClick={() => openRadar()}
-                  className="text-[11px] font-semibold text-coral-600 hover:underline"
+                  className="text-[11px] font-semibold text-coral-600 hover:underline whitespace-nowrap"
                 >
                   Mở Radar →
                 </button>

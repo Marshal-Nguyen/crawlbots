@@ -22,7 +22,10 @@ async function POSTHandler(req: Request) {
       return NextResponse.json({ success: false, error: parsed.error.format() }, { status: 400 });
     }
     const experiment = await dbRepository.createExperiment(parsed.data);
-    return NextResponse.json({ success: true, data: experiment }, { status: 201 });
+    const syncedProduct = experiment.productId
+      ? await dbRepository.getProductById(experiment.productId, experiment.workspaceId)
+      : null;
+    return NextResponse.json({ success: true, data: experiment, syncedProduct }, { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

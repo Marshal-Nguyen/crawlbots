@@ -54,6 +54,7 @@ interface HeaderProps {
   onOpenProduct?: (product: Product) => void;
   onOpenStore?: (store: Store) => void;
   onOpenNiche?: (nicheName: string) => void;
+  onSearchAllProducts?: (query: string) => void;
   onNavigateTab?: (tab: string) => void;
 }
 
@@ -81,6 +82,7 @@ export function Header({
   onOpenProduct,
   onOpenStore,
   onOpenNiche,
+  onSearchAllProducts,
   onNavigateTab,
 }: HeaderProps) {
   const currentWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
@@ -123,39 +125,40 @@ export function Header({
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return null;
-    const matchedProducts = products
-      .filter(
-        (p) =>
-          p.title.toLowerCase().includes(q) ||
-          (p.brand || '').toLowerCase().includes(q) ||
-          (p.storeName || '').toLowerCase().includes(q) ||
-          (p.niche || '').toLowerCase().includes(q)
-      )
-      .slice(0, 5);
-    const matchedStores = stores
-      .filter((s) => s.name.toLowerCase().includes(q) || s.domain.toLowerCase().includes(q))
-      .slice(0, 4);
-    const matchedNiches = niches
-      .filter(
-        (n) =>
-          n.name.toLowerCase().includes(q) ||
-          (n.keywords || []).some((k) => k.toLowerCase().includes(q))
-      )
-      .slice(0, 3);
-    const matchedAds = ads
-      .filter(
-        (a) =>
-          a.advertiserName.toLowerCase().includes(q) ||
-          (a.hookText || '').toLowerCase().includes(q) ||
-          (a.headline || '').toLowerCase().includes(q)
-      )
-      .slice(0, 3);
+    const allMatchedProducts = products.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        (p.brand || '').toLowerCase().includes(q) ||
+        (p.storeName || '').toLowerCase().includes(q) ||
+        (p.niche || '').toLowerCase().includes(q)
+    );
+    const allMatchedStores = stores
+      .filter((s) => !s.isArchived && (s.name.toLowerCase().includes(q) || s.domain.toLowerCase().includes(q)));
+    const allMatchedNiches = niches.filter(
+      (n) =>
+        n.name.toLowerCase().includes(q) ||
+        (n.keywords || []).some((k) => k.toLowerCase().includes(q))
+    );
+    const allMatchedAds = ads.filter(
+      (a) =>
+        a.advertiserName.toLowerCase().includes(q) ||
+        (a.hookText || '').toLowerCase().includes(q) ||
+        (a.headline || '').toLowerCase().includes(q)
+    );
     return {
-      products: matchedProducts,
-      stores: matchedStores,
-      niches: matchedNiches,
-      ads: matchedAds,
-      total: matchedProducts.length + matchedStores.length + matchedNiches.length + matchedAds.length,
+      products: allMatchedProducts.slice(0, 6),
+      productsTotal: allMatchedProducts.length,
+      stores: allMatchedStores.slice(0, 5),
+      storesTotal: allMatchedStores.length,
+      niches: allMatchedNiches.slice(0, 4),
+      nichesTotal: allMatchedNiches.length,
+      ads: allMatchedAds.slice(0, 4),
+      adsTotal: allMatchedAds.length,
+      total:
+        allMatchedProducts.length +
+        allMatchedStores.length +
+        allMatchedNiches.length +
+        allMatchedAds.length,
     };
   }, [searchQuery, products, stores, niches, ads]);
 
@@ -201,6 +204,13 @@ export function Header({
                   setSearchQuery(e.target.value);
                   setSearchOpen(true);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchQuery.trim() && onSearchAllProducts) {
+                    e.preventDefault();
+                    onSearchAllProducts(searchQuery.trim());
+                    setSearchOpen(false);
+                  }
+                }}
                 className="w-full h-10 pl-10 pr-12 rounded-full bg-[var(--crh-surface)]/80 hover:bg-[var(--crh-surface)] focus:bg-[var(--crh-surface)] border border-[var(--crh-border)] focus:border-coral-400 text-xs text-[var(--crh-ink)] placeholder:text-[var(--crh-ink-muted)] shadow-xs focus:outline-none focus:ring-2 focus:ring-coral-500/15 transition-[background-color,border-color,box-shadow] duration-150"
               />
               {searchQuery ? (
@@ -236,8 +246,22 @@ export function Header({
                   <div className="divide-y divide-[var(--crh-border)] text-xs">
                     {searchResults.products.length > 0 && (
                       <div className="p-2">
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
-                          Sản phẩm ({searchResults.products.length})
+                        <div className="px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          <span>
+                            Sản phẩm ({searchResults.productsTotal.toLocaleString('en-US')})
+                          </span>
+                          {onSearchAllProducts && searchResults.productsTotal > searchResults.products.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSearchAllProducts(searchQuery.trim());
+                                setSearchOpen(false);
+                              }}
+                              className="normal-case tracking-normal text-[11px] font-bold text-coral-600 hover:underline"
+                            >
+                              Xem tất cả ({searchResults.productsTotal.toLocaleString('en-US')}) →
+                            </button>
+                          )}
                         </div>
                         {searchResults.products.map((p) => (
                           <button
@@ -261,13 +285,37 @@ export function Header({
                             )}
                           </button>
                         ))}
+                        {onSearchAllProducts && searchResults.productsTotal > searchResults.products.length && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSearchAllProducts(searchQuery.trim());
+                              setSearchOpen(false);
+                            }}
+                            className="mt-1 w-full px-2.5 py-2 rounded-xl bg-[var(--crh-surface-tonal)] hover:bg-coral-50 text-center text-[11px] font-bold text-coral-600 transition-colors"
+                          >
+                            Xem tất cả {searchResults.productsTotal.toLocaleString('en-US')} sản phẩm khớp &ldquo;{searchQuery.trim()}&rdquo; →
+                          </button>
+                        )}
                       </div>
                     )}
 
                     {searchResults.stores.length > 0 && (
                       <div className="p-2">
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
-                          Store đối thủ ({searchResults.stores.length})
+                        <div className="px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          <span>Store đối thủ ({searchResults.storesTotal})</span>
+                          {onNavigateTab && searchResults.storesTotal > searchResults.stores.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onNavigateTab('stores');
+                                setSearchOpen(false);
+                              }}
+                              className="normal-case tracking-normal text-[11px] font-bold text-coral-600 hover:underline"
+                            >
+                              Xem tất cả →
+                            </button>
+                          )}
                         </div>
                         {searchResults.stores.map((s) => (
                           <button
@@ -294,8 +342,20 @@ export function Header({
 
                     {searchResults.niches.length > 0 && (
                       <div className="p-2">
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
-                          Ngách ({searchResults.niches.length})
+                        <div className="px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          <span>Ngách ({searchResults.nichesTotal})</span>
+                          {onNavigateTab && searchResults.nichesTotal > searchResults.niches.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onNavigateTab('niche-radar');
+                                setSearchOpen(false);
+                              }}
+                              className="normal-case tracking-normal text-[11px] font-bold text-coral-600 hover:underline"
+                            >
+                              Xem tất cả →
+                            </button>
+                          )}
                         </div>
                         {searchResults.niches.map((n) => (
                           <button
@@ -320,8 +380,20 @@ export function Header({
 
                     {searchResults.ads.length > 0 && (
                       <div className="p-2">
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
-                          Quảng cáo ({searchResults.ads.length})
+                        <div className="px-2.5 py-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          <span>Quảng cáo ({searchResults.adsTotal})</span>
+                          {onNavigateTab && searchResults.adsTotal > searchResults.ads.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onNavigateTab('ads');
+                                setSearchOpen(false);
+                              }}
+                              className="normal-case tracking-normal text-[11px] font-bold text-coral-600 hover:underline"
+                            >
+                              Xem tất cả →
+                            </button>
+                          )}
                         </div>
                         {searchResults.ads.map((a) => (
                           <button

@@ -423,7 +423,7 @@ export function ReportsView({
                     <th className="p-3.5">Thương hiệu</th>
                     <th className="p-3.5">Thị trường &amp; Giá bán</th>
                     <th className="p-3.5">Điểm cơ hội (0–5.0)</th>
-                    <th className="p-3.5">Độ đầy đủ</th>
+                    <th className="p-3.5" title="Tỷ lệ hoàn thành 6 tiêu chí chấm điểm cơ hội (khác với Độ đầy đủ hồ sơ crawl)">Tiêu chí chấm điểm</th>
                     <th className="p-3.5">Trạng thái đánh giá</th>
                     <th className="p-3.5">Người thẩm định</th>
                     <th className="p-3.5">Loại dữ liệu</th>

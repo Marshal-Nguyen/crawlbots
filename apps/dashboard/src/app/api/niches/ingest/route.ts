@@ -340,6 +340,7 @@ async function POSTHandler(req: Request) {
       try {
         const batchRes = await dbRepository.upsertObservedAdsBatch(validAdsBatch, user.name || 'Niche Hunter');
         savedAdsCount = batchRes.ads.length;
+        await dbRepository.relinkAdsToProducts(workspaceId, user.name || 'Niche Hunter').catch(() => null);
       } catch (adErr) {
         failedAdsCount += validAdsBatch.length;
         console.error('[api/niches/ingest] upsertObservedAdsBatch failed:', adErr);

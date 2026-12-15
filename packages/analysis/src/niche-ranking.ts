@@ -1,5 +1,12 @@
 import type { Ad, Experiment, NicheDefinition, Product, ProductObservation, Store } from '@crh/shared';
-import { RankSignalType, isTrustedSalesRankSource, isTrustedTrendRankSource, resolveCurrentRank } from '@crh/shared';
+import {
+  RankSignalType,
+  canonicalProductUrlKey,
+  isBackdatedManualRank,
+  isTrustedSalesRankSource,
+  isTrustedTrendRankSource,
+  resolveCurrentRank,
+} from '@crh/shared';
 import { classifyProductGroup } from './product-group';
 
 /**
@@ -230,10 +237,6 @@ const GENERIC_NICHE_STOPWORDS = new Set([
   'buy',
   'sale',
   'day',
-  'birthday',
-  'christmas',
-  'xmas',
-  'holiday',
   'quà',
   'tặng',
   'cho',
@@ -570,6 +573,8 @@ export function extractDualRankMetrics(
 
   const rPoints: DatedRankPoint[] = [];
   const trPoints: DatedRankPoint[] = [];
+  const rCurrentCandidates: DatedRankPoint[] = [];
+  const trCurrentCandidates: DatedRankPoint[] = [];
   let rankScope = 'shop';
   let rankSource: string | null = null;
   let latestRankObservedAt: string | null = null;
@@ -578,10 +583,15 @@ export function extractDualRankMetrics(
   for (const o of obs) {
     const ts = Date.parse(o.observedAt);
     if (!Number.isFinite(ts)) continue;
-    // Only ranks from lists that mean sales (R) or momentum (TR) count; see @crh/shared rank-sources.
-    const rVal = isTrustedSalesRankSource(o.rankSource, typeof o.salesRankChecked === 'boolean') ? sanitizeRank(o.salesRank) : null;
-    const trVal = isTrustedTrendRankSource(o.trendingRankSource || o.rankSource, typeof o.trendingRankChecked === 'boolean') ? sanitizeRank(o.trendingRank) : null;
-    if (rVal !== null || trVal !== null) {
+    // Only ranks from lists that mean sales (R) or momentum (TR) count; backdated manual entries
+    // may serve as historical comparison points (R7/R14) but never stand as a trusted current rank.
+    const rTrusted = isTrustedSalesRankSource(o.rankSource, typeof o.salesRankChecked === 'boolean');
+    const trTrusted = isTrustedTrendRankSource(o.trendingRankSource || o.rankSource, typeof o.trendingRankChecked === 'boolean');
+    const rVal = rTrusted ? sanitizeRank(o.salesRank) : null;
+    const trVal = trTrusted ? sanitizeRank(o.trendingRank) : null;
+    const rBackdated = isBackdatedManualRank(o, 'salesRank');
+    const trBackdated = isBackdatedManualRank(o, 'trendingRank');
+    if ((rVal !== null && !rBackdated) || (trVal !== null && !trBackdated)) {
       observationCountWithRank++;
       if (!latestRankObservedAt) {
         latestRankObservedAt = o.observedAt;
@@ -589,17 +599,26 @@ export function extractDualRankMetrics(
         if (o.rankSource) rankSource = o.rankSource;
       }
     }
-    if (rVal !== null) rPoints.push({ ts, observedAt: o.observedAt, value: rVal, id: o.id });
-    if (trVal !== null) trPoints.push({ ts, observedAt: o.observedAt, value: trVal, id: o.id });
+    if (rVal !== null) {
+      const pt = { ts, observedAt: o.observedAt, value: rVal, id: o.id };
+      rPoints.push(pt);
+      if (!rBackdated) rCurrentCandidates.push(pt);
+    }
+    if (trVal !== null) {
+      const pt = { ts, observedAt: o.observedAt, value: trVal, id: o.id };
+      trPoints.push(pt);
+      if (!trBackdated) trCurrentCandidates.push(pt);
+    }
   }
 
-  // Latest point: none once a newer full pass shows the product left the list; top-level values only without observations.
+  // Latest point: none once a newer full pass shows the product left the list; backdated manual entries never stand as current;
+  // top-level values only apply when a product has no observations at all.
   const hasObservations = obs.length > 0;
   const rDropped = resolveCurrentRank(obs, 'salesRank').dropped;
   const trDropped = resolveCurrentRank(obs, 'trendingRank').dropped;
   const latestRPoint: DatedRankPoint | null = rDropped
     ? null
-    : rPoints[0] ??
+    : rCurrentCandidates[0] ??
     (!hasObservations && sanitizeRank(product.salesRank) !== null
       ? {
           ts: Date.parse(product.updatedAt || '') || nowMs,
@@ -611,7 +630,7 @@ export function extractDualRankMetrics(
 
   const latestTRPoint: DatedRankPoint | null = trDropped
     ? null
-    : trPoints[0] ??
+    : trCurrentCandidates[0] ??
     (!hasObservations && sanitizeRank(product.trendingRank) !== null
       ? {
           ts: Date.parse(product.updatedAt || '') || nowMs,
@@ -685,19 +704,7 @@ export function extractDualRankMetrics(
 }
 
 export function canonicalProductKey(url?: string | null): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url.trim());
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
-    if (!host) return null;
-    const prodMatch = u.pathname.toLowerCase().match(/\/products\/([^/?#]+)/);
-    if (prodMatch) return `${host}/products/${decodeURIComponent(prodMatch[1]).replace(/\/+$/, '')}`;
-    const cleanPath = u.pathname.toLowerCase().replace(/\/+$/, '');
-    if (!cleanPath || cleanPath === '/') return null;
-    return `${host}${cleanPath}`;
-  } catch {
-    return null;
-  }
+  return canonicalProductUrlKey(url);
 }
 
 export function adActiveDaysCount(ad: Pick<Ad, 'activeDays' | 'sourceReportedStartAt'>, nowMs = Date.now()): number | null {
@@ -1053,7 +1060,7 @@ export function buildNicheRadar(
       evergreen,
       watchlist,
       untracked,
-      stores: stores.length,
+      stores: stores.filter((s) => !s.isArchived).length,
       ads: ads.length,
       experiments: experiments.length,
     },
