@@ -130,9 +130,9 @@ async function PATCHHandler(
       return NextResponse.json({ success: true, data: updated });
     }
 
-    const parsed = ProductSchema.omit({ id: true, workspaceId: true, storeId: true, sourceId:true, sourceUpdatedAt:true, observations: true, createdAt: true, updatedAt: true }).partial().safeParse(body);
+    const parsed = ProductSchema.omit({ id: true, workspaceId: true, storeId: true, sourceId:true, sourceUpdatedAt:true, observations: true, decisionLog: true, createdAt: true, updatedAt: true }).partial().safeParse(body);
     if (!parsed.success) return NextResponse.json({ success: false, error: 'Dữ liệu cập nhật không hợp lệ.' }, { status: 400 });
-    const updated = await dbRepository.updateProduct(id, parsed.data, body.actor || 'Researcher');
+    const updated = await dbRepository.updateProduct(id, parsed.data, body.actor || 'Researcher', typeof body.decisionReason === 'string' ? body.decisionReason : undefined);
     if (!updated) {
       return NextResponse.json({ success: false, error: 'Không tìm thấy sản phẩm' }, { status: 404 });
     }

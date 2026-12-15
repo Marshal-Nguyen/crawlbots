@@ -413,3 +413,84 @@ describe('redirects are crawled hop by hop', () => {
     expect(calls.some((c) => c.url.endsWith('/private/item'))).toBe(false);
   });
 });
+
+/*
+ * R/TR must describe the store as it is now. Before the shared rank standard, a product that was once in a
+ * trending list kept its TR forever (absence was never recorded), and new-arrival lists counted as "trending",
+ * so the "Trend Creative" count only ever grew.
+ */
+describe('rank standard — R/TR follow the lists as they are now', () => {
+  const rankIndex = (collections: Array<{ handle: string; title: string; products_count: number }>) =>
+    ({ status: 200, body: JSON.stringify({ collections }) });
+  const listOf = (...products: any[]) => ({ status: 200, body: catalog(products) });
+  const donut = shopifyProduct(1, 'donut', '49.00', null);
+  const mat = shopifyProduct(2, 'mat', '19.00', null);
+  const productBy = async (handle: string) =>
+    (await dbRepository.getProducts(workspaceId)).find((p) => p.url.endsWith(`/${handle}`))!;
+
+  beforeEach(() => {
+    routes[`https://${domain}/robots.txt`] = { status: 200, body: 'User-agent: *\nDisallow:' };
+    routes[`https://${domain}/`] = { status: 200, body: shopHome() };
+    routes[`https://${domain}/products.json?limit=250&page=1`] = [listOf(donut, mat), listOf(donut, mat)];
+  });
+
+  it('drops TR when a later crawl reads the trending list in full and the product is gone', async () => {
+    routes[`https://${domain}/collections.json?limit=250`] = [
+      rankIndex([{ handle: 'trending', title: 'Trending Now', products_count: 2 }]),
+      rankIndex([{ handle: 'trending', title: 'Trending Now', products_count: 1 }]),
+    ];
+    routes[`https://${domain}/collections/trending/products.json?limit=250&page=1`] = [listOf(donut, mat), listOf(mat)];
+
+    await run('store_check', `https://${domain}`);
+    expect((await productBy('donut')).trendingRank).toBe(1);
+
+    await run('store_check', `https://${domain}`);
+    const after = await productBy('donut');
+    expect(after.trendingRank).toBeNull();
+    expect(after.observations[0]).toMatchObject({ trendingRank: null, trendingRankChecked: true });
+    expect((await productBy('mat')).trendingRank).toBe(1);
+  });
+
+  it('keeps the previous TR when the trending list cannot be read (an outage is not a drop)', async () => {
+    routes[`https://${domain}/collections.json?limit=250`] = [
+      rankIndex([{ handle: 'trending', title: 'Trending', products_count: 2 }]),
+      rankIndex([{ handle: 'trending', title: 'Trending', products_count: 2 }]),
+    ];
+    routes[`https://${domain}/collections/trending/products.json?limit=250&page=1`] = [listOf(donut, mat), { status: 503, body: '' }];
+
+    await run('store_check', `https://${domain}`);
+    await run('store_check', `https://${domain}`);
+    expect((await productBy('donut')).trendingRank).toBe(1);
+  });
+
+  it('never reads new-arrival collections as TR', async () => {
+    routes[`https://${domain}/collections.json?limit=250`] = rankIndex([
+      { handle: 'groovy-new-arrivals', title: 'New Arrivals', products_count: 2 },
+    ]);
+    routes[`https://${domain}/collections/groovy-new-arrivals/products.json?limit=250&page=1`] = listOf(donut, mat);
+
+    await run('store_check', `https://${domain}`);
+    expect((await productBy('donut')).trendingRank).toBeNull();
+    expect(calls.some((c) => c.url.includes('new-arrivals'))).toBe(false);
+  });
+});
+
+describe('launch date and merchant tags', () => {
+  // "New products" must mean launched by the competitor, not "first seen by us": a deeper crawl that
+  // pulls in thousands of old products, or a merchant republishing an old one, is not a launch.
+  it('keeps the store launch date (earliest seen) and the latest tags', async () => {
+    const withMeta = (published: string, tags: unknown) => ({ ...shopifyProduct(1, 'flask', '29.00', null), published_at: published, tags });
+    routes[`https://${domain}/robots.txt`] = { status: 200, body: 'User-agent: *\nDisallow: /cart.js' };
+    routes[`https://${domain}/`] = { status: 200, body: shopHome() };
+    routes[`https://${domain}/products.json?limit=250&page=1`] = [
+      { status: 200, body: catalog([withMeta('2025-02-01T00:00:00Z', ['Fathers Day', 'Personalized'])]) },
+      { status: 200, body: catalog([withMeta('2026-12-01T00:00:00Z', 'Fathers Day, Personalized, Dad')]) },
+    ];
+    await run('store_check', `https://${domain}`);
+    await run('store_check', `https://${domain}`);
+    const flask = (await dbRepository.getProducts(workspaceId)).find((p) => p.url.endsWith('/flask'))!;
+    expect(flask.sourcePublishedAt).toBe('2025-02-01T00:00:00Z');
+    expect(flask.sourceTags).toEqual(['Fathers Day', 'Personalized', 'Dad']);
+    expect(flask.sourceUpdatedAt).toBe('2026-11-10T00:00:00Z');
+  });
+});

@@ -485,10 +485,11 @@ async function collectBreakoutKeywords(params: {
         seen.add(q.toLowerCase());
         out.push({
           query: q,
-          growthLabel: seedIdx === 0 && idx < 4 ? 'Tìm kiếm cao 🔥' : 'Ngách gợi ý',
+          // Autocomplete carries no volume or growth data: label it as a suggestion and keep it below real Trends rows (75+).
+          growthLabel: 'Gợi ý tìm kiếm',
           intentTag: classifyBreakoutIntent(q),
           source: 'google_autocomplete',
-          score: Math.max(55, 92 - seedIdx * 8 - idx * 4),
+          score: Math.max(40, 70 - seedIdx * 6 - idx * 3),
         });
       });
     });
@@ -512,10 +513,10 @@ async function collectBreakoutKeywords(params: {
         seen.add(q.toLowerCase());
         out.push({
           query: q,
-          growthLabel: idx < 3 ? 'Tìm kiếm cao' : 'Gợi ý mở rộng',
+          growthLabel: 'Gợi ý tìm kiếm',
           intentTag: classifyBreakoutIntent(q),
           source: 'google_autocomplete',
-          score: Math.max(50, 88 - idx * 4),
+          score: Math.max(40, 68 - idx * 3),
         });
       });
     }

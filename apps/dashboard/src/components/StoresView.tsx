@@ -31,6 +31,8 @@ import {
   XCircle,
   ShoppingBag,
   Building2,
+  Archive,
+  ArchiveRestore,
 } from 'lucide-react';
 
 interface StoresViewProps {
@@ -49,6 +51,7 @@ interface StoresViewProps {
   productCountByStore?: Record<string, number>;
   onCrawlStore?: (store: Store) => Promise<void>;
   onToggleOwnStore?: (store: Store) => Promise<void>;
+  onToggleArchived?: (store: Store) => Promise<void>;
 }
 
 export function StoresView({
@@ -67,8 +70,10 @@ export function StoresView({
   productCountByStore = {},
   onCrawlStore,
   onToggleOwnStore,
+  onToggleArchived,
 }: StoresViewProps) {
   const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -96,7 +101,10 @@ export function StoresView({
     finally { setCrawling(null); }
   };
 
-  const filteredStores = stores.filter(
+  // Archived stores leave the working list (and the worker's schedule) but stay restorable.
+  const archivedCount = stores.filter((s) => s.isArchived).length;
+  const visibleStores = stores.filter((s) => !!s.isArchived === showArchived);
+  const filteredStores = visibleStores.filter(
     (s) =>
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.domain.toLowerCase().includes(search.toLowerCase())
@@ -201,8 +209,8 @@ export function StoresView({
       <div className="crh-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
-            Store &amp; Đối thủ đang theo dõi{' '}
-            <span className="font-mono text-sm font-bold text-coral-600">({stores.length})</span>
+            {showArchived ? 'Store đã lưu trữ' : <>Store &amp; Đối thủ đang theo dõi</>}{' '}
+            <span className="font-mono text-sm font-bold text-coral-600">({showArchived ? archivedCount : stores.length - archivedCount})</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Theo dõi nền tảng kỹ thuật, tổng số sản phẩm đã thu thập, mốc giá công ty và thư viện quảng cáo
@@ -221,6 +229,21 @@ export function StoresView({
               className="crh-input pl-9 pr-3 py-2 w-56"
             />
           </div>
+
+          {(archivedCount > 0 || showArchived) && (
+            <button
+              type="button"
+              aria-pressed={showArchived}
+              onClick={() => setShowArchived((v) => !v)}
+              className="crh-btn-secondary px-3.5 py-2 text-xs"
+            >
+              {showArchived ? (
+                <>Store đang theo dõi</>
+              ) : (
+                <><Archive className="w-4 h-4" /> Đã lưu trữ ({archivedCount})</>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -255,15 +278,19 @@ export function StoresView({
       ) : filteredStores.length === 0 ? (
         <div className="crh-card p-8 text-center space-y-3">
           <h3 className="text-sm font-bold text-slate-900">
-            Không tìm thấy Store nào khớp với từ khóa "{search}"
+            {search
+              ? `Không tìm thấy Store nào khớp với từ khóa "${search}"`
+              : showArchived
+                ? 'Chưa có Store nào được lưu trữ'
+                : 'Mọi Store đều đang được lưu trữ'}
           </h3>
-          <button
+          {search && <button
             type="button"
             onClick={() => setSearch('')}
             className="crh-btn-secondary px-3.5 py-1.5 text-xs"
           >
             Xóa từ khóa tìm kiếm
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -399,6 +426,17 @@ export function StoresView({
                             <strong className="font-mono text-slate-900">{storeProdCount.toLocaleString('en-US')}</strong> sản phẩm · crawl gần nhất: {store.lastCollectedAt ? new Date(store.lastCollectedAt).toLocaleString('vi-VN') : 'chưa có'}
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {onToggleArchived && (
+                              <button
+                                type="button"
+                                onClick={() => void onToggleArchived(store)}
+                                title={store.isArchived ? 'Khôi phục: store quay lại danh sách và lịch crawl' : 'Lưu trữ: ngừng crawl định kỳ, ẩn khỏi danh sách. Dữ liệu giữ nguyên.'}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 font-semibold transition-colors"
+                              >
+                                {store.isArchived ? <ArchiveRestore className="w-3 h-3" aria-hidden /> : <Archive className="w-3 h-3" aria-hidden />}
+                                {store.isArchived ? 'Khôi phục' : 'Lưu trữ'}
+                              </button>
+                            )}
                             {onViewStoreProducts && (
                               <button
                                 type="button"
@@ -409,7 +447,7 @@ export function StoresView({
                                 Xem SP
                               </button>
                             )}
-                            {onCrawlStore && (
+                            {onCrawlStore && !store.isArchived && (
                               <button type="button" disabled={!!active || crawling === store.id} onClick={() => crawl(store)} className="crh-btn-primary px-2.5 py-1 text-[11px] shrink-0">
                                 {active ? 'Đang crawl...' : 'Crawl sản phẩm'}
                               </button>

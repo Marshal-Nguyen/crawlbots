@@ -410,7 +410,9 @@ describe('Repository persistence, CSV historical R/TR import & Shopify best-sell
     expect(m.trDelta7d).toBe(39);
   });
 
-  it('captures observed Shopify best-selling salesRank during store_check when available', async () => {
+  // Shopify ignores `sort_by` on products.json (verified live 2026-12-15: identical order with and without it),
+  // so R must come from the merchant's own best-seller collection, never from `?sort_by=best-selling`.
+  it('captures salesRank from the store best-seller collection during store_check, never from sort_by', async () => {
     const domain = 'bestrank-shop.example';
     vi.stubEnv('CRH_COLLECTION_ENABLED', 'true');
     vi.stubEnv('CRH_ALLOWED_COLLECTION_HOSTS', domain);
@@ -436,7 +438,9 @@ describe('Repository persistence, CSV historical R/TR import & Shopify best-sell
     const pA = { id: 101, handle: 'cleanser-a', title: 'Cleanser A', vendor: 'BestRank', product_type: 'Skincare', variants: [{ title: 'Default', price: '25.00', compare_at_price: null, available: true }] };
     const pB = { id: 102, handle: 'serum-b', title: 'Serum B', vendor: 'BestRank', product_type: 'Skincare', variants: [{ title: 'Default', price: '39.00', compare_at_price: null, available: true }] };
 
+    const fetched: string[] = [];
     vi.spyOn(transport, 'safeFetch').mockImplementation(async (url: string) => {
+      fetched.push(url);
       if (url === `https://${domain}/robots.txt`) return { status: 200, html: 'User-agent: *\nDisallow:', url };
       if (url === `https://${domain}/`) {
         return {
@@ -448,7 +452,10 @@ describe('Repository persistence, CSV historical R/TR import & Shopify best-sell
       if (url === `https://${domain}/products.json?limit=250&page=1`) {
         return { status: 200, html: JSON.stringify({ products: [pA, pB] }), url };
       }
-      if (url === `https://${domain}/collections/all/products.json?sort_by=best-selling&limit=250&page=1`) {
+      if (url === `https://${domain}/collections.json?limit=250`) {
+        return { status: 200, html: JSON.stringify({ collections: [{ handle: 'best-sellers', title: 'Best Sellers', products_count: 2 }] }), url };
+      }
+      if (url === `https://${domain}/collections/best-sellers/products.json?limit=250&page=1`) {
         // Serum B is #1 best-selling, Cleanser A is #2
         return { status: 200, html: JSON.stringify({ products: [pB, pA] }), url };
       }
@@ -475,8 +482,9 @@ describe('Repository persistence, CSV historical R/TR import & Shopify best-sell
     expect(serum.salesRank).toBe(1);
     expect(serum.niche).toBeUndefined();
     expect(classifyProductNiche(serum, { niche: 'Mỹ phẩm & Làm đẹp', tags: [], name: 'BestRank Beauty' })).toBe('Mỹ phẩm & Làm đẹp');
-    expect(serum.observations[0]!.rankSource).toBe('shopify_best_selling');
+    expect(serum.observations[0]!.rankSource).toBe('shopify_collection:best-sellers');
     expect(cleanser.salesRank).toBe(2);
+    expect(fetched.some((u) => u.includes('sort_by'))).toBe(false);
   });
 });
 
@@ -626,7 +634,8 @@ describe('Universal Custom Niches & External Tool CSV Presets (Industry-Agnostic
     expect(noise.relevanceScore).toBeLessThan(20);
   });
 
-  it('dynamically picks Shopify best-sellers (R) and viral/trending (TR) collection handles from /collections.json', () => {
+  // New-arrival lists are ordered by date and featured lists by hand: a position there says nothing about demand.
+  it('dynamically picks Shopify best-sellers (R) and momentum (TR) collection handles, never new-arrivals or featured', () => {
     const parsed = parseShopifyCollectionsJson({
       collections: [
         { handle: 'all', title: 'All Products', products_count: 500 },
@@ -634,12 +643,19 @@ describe('Universal Custom Niches & External Tool CSV Presets (Industry-Agnostic
         { handle: 'bestsellers', title: 'Customer Best Sellers', products_count: 42 },
         { handle: 'tiktok-viral', title: 'TikTok Viral Hits', products_count: 18 },
         { handle: 'new-arrivals', title: 'New Arrivals', products_count: 35 },
+        { handle: 'groovy-new-arrivals', title: 'Hot New Arrivals', products_count: 40 },
+        { handle: 'featured', title: 'Featured', products_count: 12 },
+        { handle: 'new-dad-gifts', title: 'Hot New Dad Gifts', products_count: 20 },
       ],
     });
     const picked = pickShopifyRankCollections(parsed);
     expect(picked.bestSellerHandles[0]).toBe('bestsellers');
     expect(picked.trendingHandles[0]).toBe('tiktok-viral');
-    expect(picked.trendingHandles).toContain('new-arrivals');
+    expect(picked.trendingHandles).not.toContain('new-arrivals');
+    expect(picked.trendingHandles).not.toContain('groovy-new-arrivals');
+    expect(picked.trendingHandles).not.toContain('featured');
+    // "new dad" is a theme, not a recency list: the momentum word in the title still counts.
+    expect(picked.trendingHandles).toContain('new-dad-gifts');
     expect(picked.trendingHandles).not.toContain('empty-viral');
     expect(picked.trendingHandles).not.toContain('bestsellers');
   });

@@ -2,15 +2,52 @@ import { withApi, preflight } from '../../../lib/auth';
 import { apiError } from '../../../lib/api-error';
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
-import { CollectionJobSchema, JobState } from '@crh/shared';
+import { CollectionJobSchema, JobState, type CollectionJob } from '@crh/shared';
 import { isSafeExternalUrl } from '@crh/extraction';
+
+const ACTIVE_STATES: string[] = [JobState.QUEUED, JobState.RUNNING, JobState.RETRY_SCHEDULED];
+const MAX_RECENT_FINISHED = 1000;
+
+/** Same rule as the repository's requeueIncompleteJobs: partial (except page-limit) and failed/blocked jobs. */
+function isRetryable(job: CollectionJob) {
+  if (job.kind === 'ad_check' || job.isDemo) return false;
+  if (job.state === JobState.PARTIAL) return job.errorCode !== 'PAGE_LIMIT';
+  return job.state === JobState.FAILED || job.state === JobState.BLOCKED;
+}
+
+/**
+ * `?recentFinished=N` returns every active job plus the N most recently updated finished ones; the dashboard polls
+ * with it and reads every count from `totals`, so history length never changes a number on screen.
+ * Without it the full history is returned (exports, tools).
+ */
+function selectJobsForResponse(jobs: CollectionJob[], recentFinished: number | null) {
+  const byState: Record<string, number> = {};
+  let retryable = 0;
+  for (const job of jobs) {
+    byState[job.state] = (byState[job.state] ?? 0) + 1;
+    if (isRetryable(job)) retryable++;
+  }
+  const totals = { total: jobs.length, byState, retryable };
+  if (recentFinished === null) return { jobs, totals };
+  const time = (job: CollectionJob) => Date.parse(job.updatedAt || job.createdAt || '') || 0;
+  const active = jobs.filter((job) => ACTIVE_STATES.includes(job.state));
+  const finished = jobs
+    .filter((job) => !ACTIVE_STATES.includes(job.state))
+    .sort((a, b) => time(b) - time(a))
+    .slice(0, recentFinished);
+  return { jobs: [...active, ...finished], totals };
+}
 
 async function GETHandler(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const workspaceId = searchParams.get('workspaceId') || undefined;
-    const jobs = await dbRepository.getJobs(workspaceId);
-    return NextResponse.json({ success: true, data: jobs, worker: await dbRepository.getWorkerHealth() });
+    const rawLimit = searchParams.get('recentFinished');
+    const parsedLimit = rawLimit === null ? NaN : Number(rawLimit);
+    const recentFinished = Number.isInteger(parsedLimit) && parsedLimit >= 0 ? Math.min(parsedLimit, MAX_RECENT_FINISHED) : null;
+    const [allJobs, worker] = await Promise.all([dbRepository.getJobs(workspaceId), dbRepository.getWorkerHealth()]);
+    const { jobs, totals } = selectJobsForResponse(allJobs, recentFinished);
+    return NextResponse.json({ success: true, data: jobs, totals, worker });
   } catch (err: any) {
     if (err instanceof SyntaxError) return apiError('INVALID_JSON', 'JSON không hợp lệ.', 400);
     if (err?.message === 'QUEUE_FULL') return apiError('QUEUE_FULL', 'Hàng đợi đầy, hãy thử lại sau.', 429);

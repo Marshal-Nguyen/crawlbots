@@ -1,5 +1,5 @@
 import type { Product, Store } from '@crh/shared';
-import { classifyProductGroup } from '@crh/analysis';
+import { classifyProductGroup, launchTimestamp } from '@crh/analysis';
 
 /*
  * Numbers behind the competitor dashboard. Pure functions over the workspace data so they can be tested
@@ -12,10 +12,19 @@ export interface GroupRow { group: string; total: number; series: StoreSeries[] 
 export interface PriceChange { product: Product; storeName: string; from: number; to: number; changePct: number; at: string }
 
 const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
-const prices = (rows: Product[]) => rows.map((p) => p.salePrice).filter((v): v is number => v != null);
 
-export function buildCompetitorInsights(products: Product[], stores: Store[], options: { now?: number; days?: number; maxCompetitors?: number; maxGroups?: number } = {}) {
+/**
+ * `currency` limits every average to prices in that currency: averaging USD with VND gives a number in no currency.
+ * Without it, all prices are used (single-currency workspaces).
+ */
+export function buildCompetitorInsights(products: Product[], stores: Store[], options: { now?: number; days?: number; maxCompetitors?: number; maxGroups?: number; currency?: string } = {}) {
   const now = options.now ?? Date.now();
+  const cur = options.currency?.toUpperCase();
+  const prices = (rows: Product[]) =>
+    rows
+      .filter((p) => !cur || (p.currency || '').toUpperCase() === cur)
+      .map((p) => p.salePrice)
+      .filter((v): v is number => v != null);
   const windowStart = now - (options.days ?? 7) * 24 * 3600 * 1000;
   const ownIds = new Set(stores.filter((s) => s.isOwnStore).map((s) => s.id));
   const storeName = new Map(stores.map((s) => [s.id, s.name]));
@@ -39,17 +48,22 @@ export function buildCompetitorInsights(products: Product[], stores: Store[], op
     ...shown.map((s) => ({ storeId: s.id, name: s.name, isOwn: false, rows: rival.filter((p) => p.storeId === s.id) })),
   ];
 
+  // Classify once per product; the per-group, per-store breakdown below reuses it.
+  const groupOf = new Map<Product, string>();
   const byGroup = new Map<string, Product[]>();
   for (const p of [...own, ...rival]) {
     const g = classifyProductGroup(p.title, p.category);
-    byGroup.set(g, [...(byGroup.get(g) ?? []), p]);
+    groupOf.set(p, g);
+    const list = byGroup.get(g);
+    if (list) list.push(p);
+    else byGroup.set(g, [p]);
   }
   const groups: GroupRow[] = [...byGroup.entries()]
     .map(([group, rows]) => ({
       group,
       total: rows.length,
       series: seriesStores.map((s) => {
-        const inGroup = s.rows.filter((p) => classifyProductGroup(p.title, p.category) === group);
+        const inGroup = s.rows.filter((p) => groupOf.get(p) === group);
         return { storeId: s.storeId, name: s.name, isOwn: s.isOwn, count: inGroup.length, avgPrice: mean(prices(inGroup)) };
       }),
     }))
@@ -73,14 +87,11 @@ export function buildCompetitorInsights(products: Product[], stores: Store[], op
   }
   changes.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || Math.abs(b.changePct) - Math.abs(a.changePct));
 
-  const firstSeen = (p: Product) => Math.min(...(p.observations || []).map((o) => Date.parse(o.observedAt)).filter(Number.isFinite), Date.parse(p.createdAt || '') || Infinity);
-  // "New" means launched after we started watching: products from a store's first crawl are its
-  // existing catalog, so a product only counts if it appeared at least 12 hours after that first crawl.
-  const firstCrawlOf = new Map<string, number>();
-  for (const p of rival) firstCrawlOf.set(p.storeId!, Math.min(firstCrawlOf.get(p.storeId!) ?? Infinity, firstSeen(p)));
+  // Same launch rule as the weekly signals: the store's own publish date only.
+  const launchedAt = (p: Product) => launchTimestamp(p, now);
   const newProducts = rival
-    .filter((p) => firstSeen(p) >= windowStart && firstSeen(p) > (firstCrawlOf.get(p.storeId!) ?? 0) + 12 * 3600 * 1000)
-    .sort((a, b) => firstSeen(b) - firstSeen(a));
+    .filter((p) => (launchedAt(p) ?? -Infinity) >= windowStart)
+    .sort((a, b) => launchedAt(b)! - launchedAt(a)!);
 
   return {
     kpis: {

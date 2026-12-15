@@ -10,8 +10,20 @@ import type {
   Store,
   Workspace,
 } from '@crh/shared';
-import { getMarketDisplay, RankSignalType } from '@crh/shared';
-import { buildNicheRadar } from '@crh/analysis';
+import { getMarketDisplay, RankSignalType, ResearchWorkflowState, resolveCurrentRank } from '@crh/shared';
+import {
+  adActiveDaysCount,
+  buildNicheRadar,
+  buildWeeklySignals,
+  computeProductFacets,
+  upcomingOccasions,
+  OCCASION_LEAD_WEEKS,
+  OCCASION_PHASE_LABELS,
+  type OccasionId,
+  type OccasionPhase,
+} from '@crh/analysis';
+import { useRankThresholds } from '../../lib/rank-thresholds';
+import type { JobTotals } from '../../lib/job-totals';
 import type { CostScenarioRecord, ScorecardRecord } from '@crh/db';
 import {
   ArrowRight,
@@ -32,11 +44,21 @@ import {
   Zap,
 } from 'lucide-react';
 import { buildCompetitorInsights } from '../../lib/competitor-insights';
+import { buildWeeklyDigest } from '../../lib/weekly-digest';
 import { GroupPriceChart } from './GroupPriceChart';
 import { QuickCrawlBar } from '../QuickCrawlBar';
 import { SignalBadge } from '../NicheRadarView';
 
 const COMPANY_COLOR = '#e24d2e';
+
+/** Warm only where the team is late to act (ads / peak); earlier phases stay calm. */
+const OCCASION_PHASE_TONE: Record<OccasionPhase, string> = {
+  peak_window: 'bg-coral-100 text-coral-700',
+  ads: 'bg-coral-50 text-coral-700',
+  design: 'bg-amber-50 text-amber-700',
+  research: 'bg-cerulean-50 text-cerulean-700',
+  upcoming: 'bg-slate-100 text-slate-500',
+};
 const COMPETITOR_COLORS = ['#4a85c5', '#159b69', '#d9941a', '#8b95a5'];
 
 interface Props {
@@ -47,6 +69,8 @@ interface Props {
   experiments?: Experiment[];
   customNiches?: NicheDefinition[];
   jobs?: CollectionJob[];
+  /** Counts over the whole job history (`jobs` holds recent ones only). */
+  jobTotals?: JobTotals;
   scorecards?: ScorecardRecord[];
   costScenarios?: CostScenarioRecord[];
   isAdmin?: boolean;
@@ -54,6 +78,8 @@ interface Props {
   onOpenNicheHunter?: () => void;
   onOpenRadarFiltered?: (opts: { signal?: string; niche?: string }) => void;
   onOpenProduct: (product: Product) => void;
+  /** Open Products filtered to one occasion (from the "Dịp sắp tới" strip). */
+  onOpenOccasion?: (occasion: OccasionId) => void;
   onSelectForProfitCalc?: (product: Product) => void;
   onLaunchExperiment?: (product: Product) => void;
   onStoreCreated?: (store: Store) => void;
@@ -119,18 +145,22 @@ function RadialScoreRing({
   );
 }
 
+/** Composition of the products that have R/TR: Win / Trend / Evergreen, with the watchlist as the grey remainder. */
 function ThreeSegmentDonut({
   winning,
   earlyTrend,
   evergreen,
+  tracked,
   centerLabel,
 }: {
   winning: number;
   earlyTrend: number;
   evergreen: number;
+  /** All products with an R or TR (the ring's 100%); the part not in the three segments stays grey. */
+  tracked: number;
   centerLabel?: string;
 }) {
-  const total = Math.max(1, winning + earlyTrend + evergreen);
+  const total = Math.max(1, tracked, winning + earlyTrend + evergreen);
   const size = 48;
   const r = 18;
   const circ = 2 * Math.PI * r;
@@ -231,6 +261,7 @@ export function CompetitorDashboard({
   experiments = [],
   customNiches = [],
   jobs = [],
+  jobTotals,
   scorecards = [],
   costScenarios = [],
   isAdmin = false,
@@ -238,6 +269,7 @@ export function CompetitorDashboard({
   onOpenNicheHunter,
   onOpenRadarFiltered,
   onOpenProduct,
+  onOpenOccasion,
   onSelectForProfitCalc,
   onLaunchExperiment,
   onStoreCreated,
@@ -245,14 +277,38 @@ export function CompetitorDashboard({
 }: Props) {
   const [chartWindow, setChartWindow] = useState<'auto' | 'distribution' | '14d' | '30d' | 'price'>('auto');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [tableTab, setTableTab] = useState<'signals' | 'new' | 'changes' | 'niches'>('signals');
+  const [tableTab, setTableTab] = useState<'signals' | 'week' | 'new' | 'changes' | 'converge' | 'niches'>('signals');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [showQuickCrawl, setShowQuickCrawl] = useState(false);
 
-  const insights = useMemo(() => buildCompetitorInsights(products, stores), [products, stores]);
+  const { thresholds: rankThresholds } = useRankThresholds(workspace?.id || '');
+
+  // Upcoming occasions for the workspace market, with how much of the catalog is tagged for each
+  const occasionStrip = useMemo(() => {
+    const moments = upcomingOccasions(workspace?.targetMarket || 'US', Date.now(), 5);
+    const wanted = new Set(moments.map((m) => m.id));
+    const tagged = new Map<OccasionId, { total: number; ranked: number; shortlisted: number }>();
+    for (const p of products) {
+      const occ = computeProductFacets(p).occasions.filter((o) => wanted.has(o));
+      if (occ.length === 0) continue;
+      const ranked =
+        resolveCurrentRank(p.observations, 'salesRank').value != null ||
+        resolveCurrentRank(p.observations, 'trendingRank').value != null;
+      const shortlisted =
+        !!p.workflowState && p.workflowState !== ResearchWorkflowState.DISCOVERED && p.workflowState !== ResearchWorkflowState.REJECT;
+      for (const o of occ) {
+        const c = tagged.get(o) || { total: 0, ranked: 0, shortlisted: 0 };
+        c.total++;
+        if (ranked) c.ranked++;
+        if (shortlisted) c.shortlisted++;
+        tagged.set(o, c);
+      }
+    }
+    return moments.map((m) => ({ ...m, ...(tagged.get(m.id) || { total: 0, ranked: 0, shortlisted: 0 }) }));
+  }, [products, workspace?.targetMarket]);
   const nicheRadar = useMemo(
-    () => buildNicheRadar(products, stores, ads, experiments, { customNiches }),
-    [products, stores, ads, experiments, customNiches]
+    () => buildNicheRadar(products, stores, ads, experiments, { customNiches, thresholds: rankThresholds }),
+    [products, stores, ads, experiments, customNiches, rankThresholds]
   );
 
   const scorecardByProduct = useMemo(
@@ -275,6 +331,22 @@ export function CompetitorDashboard({
     const dominant = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
     return dominant || workspace?.reportingCurrency || 'USD';
   }, [products, workspace?.reportingCurrency]);
+  const insights = useMemo(() => buildCompetitorInsights(products, stores, { currency }), [products, stores, currency]);
+  const weekly = useMemo(() => buildWeeklySignals(products, stores), [products, stores]);
+  // Rank entries first, then climbers; one row per product even when both R and TR moved.
+  const weeklyMoves = useMemo(() => {
+    const seen = new Set<string>();
+    return [...weekly.rankEntries, ...weekly.climbers].filter((m) => !seen.has(m.product.id) && seen.add(m.product.id));
+  }, [weekly]);
+  // An empty "this week" list must say how long we have been watching, or 0 reads as "nothing happened".
+  const trackingSinceLabel = useMemo(() => {
+    let min = Infinity;
+    for (const p of products) {
+      const t = Date.parse(p.createdAt || '');
+      if (t < min) min = t;
+    }
+    return Number.isFinite(min) ? new Date(min).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }) : null;
+  }, [products]);
 
   const colorOf = useMemo(() => {
     const competitors = [...stores]
@@ -300,9 +372,16 @@ export function CompetitorDashboard({
     }> = [];
     const byKey = new Map<string, (typeof buckets)[number]>();
 
+    // Buckets are local calendar days: slicing the UTC ISO string put 00:00–07:00 (UTC+7) on the previous day.
+    const localDayKey = (value?: string | null) => {
+      const t = Date.parse(value || '');
+      if (!Number.isFinite(t)) return '';
+      const d = new Date(t);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(now.getTime() - i * 86_400_000);
-      const key = d.toISOString().slice(0, 10);
+      const key = localDayKey(d.toISOString());
       const row = {
         key,
         dayNum: String(d.getDate()),
@@ -316,31 +395,31 @@ export function CompetitorDashboard({
       byKey.set(key, row);
     }
 
+    // A product counts once per day it had a trusted R or TR (same rule as the radar), not once per snapshot.
+    const rankedByDay = new Map<string, Set<string>>();
     for (const p of products) {
-      const pKey = (p.createdAt || p.updatedAt || '').slice(0, 10);
-      const b = byKey.get(pKey);
-      if (b) {
-        b.productsCount++;
-        if (p.salesRank != null || p.trendingRank != null) b.rankedCount++;
-      }
+      const b = byKey.get(localDayKey(p.createdAt || p.updatedAt));
+      if (b) b.productsCount++;
       for (const obs of p.observations || []) {
-        const oKey = (obs.observedAt || '').slice(0, 10);
-        const ob = byKey.get(oKey);
-        if (ob && (obs.salesRank != null || obs.trendingRank != null)) {
-          ob.rankedCount++;
-        }
+        const oKey = localDayKey(obs.observedAt);
+        if (!byKey.has(oKey)) continue;
+        const ranked =
+          resolveCurrentRank([obs], 'salesRank').value != null || resolveCurrentRank([obs], 'trendingRank').value != null;
+        if (!ranked) continue;
+        const set = rankedByDay.get(oKey) ?? new Set<string>();
+        set.add(p.id);
+        rankedByDay.set(oKey, set);
       }
     }
+    for (const [k, set] of rankedByDay) byKey.get(k)!.rankedCount = set.size;
 
     for (const a of ads) {
-      const aKey = (a.firstSeenAt || a.createdAt || '').slice(0, 10);
-      const b = byKey.get(aKey);
+      const b = byKey.get(localDayKey(a.firstSeenAt || a.createdAt));
       if (b) b.adsCount++;
     }
 
     for (const j of jobs) {
-      const jKey = (j.createdAt || '').slice(0, 10);
-      const b = byKey.get(jKey);
+      const b = byKey.get(localDayKey(j.createdAt));
       if (b) b.jobsCount++;
     }
 
@@ -348,14 +427,18 @@ export function CompetitorDashboard({
   }, [products, ads, jobs, chartWindow]);
 
   const pulse7d = useMemo(() => trendSeries.slice(-7), [trendSeries]);
-  const maxPulse7d = useMemo(
-    () => Math.max(1, ...pulse7d.map((d) => d.productsCount + d.adsCount + d.jobsCount)),
-    [pulse7d]
-  );
+  // The pulse is crawl activity: jobs started per day (a 2,000-product first crawl is one job, not 2,000).
+  const maxPulse7d = useMemo(() => Math.max(1, ...pulse7d.map((d) => d.jobsCount)), [pulse7d]);
 
   // Honest 10-band Price & Signal Distribution from real workspace products (great when daily crawl history is single-day)
   const priceBandSeries = useMemo(() => {
-    const priced = nicheRadar.entries.filter((e) => e.product.salePrice != null && e.product.salePrice > 0);
+    // One currency per axis: products priced in other currencies are left out (and counted in the tooltip).
+    const priced = nicheRadar.entries.filter(
+      (e) =>
+        e.product.salePrice != null &&
+        e.product.salePrice > 0 &&
+        (e.product.currency || '').toUpperCase() === currency.toUpperCase()
+    );
     if (priced.length < 4) return [];
     const sortedPrices = priced.map((e) => e.product.salePrice as number).sort((a, b) => a - b);
     // Trim extreme top 5% outliers so price bands stay readable and honest
@@ -418,19 +501,24 @@ export function CompetitorDashboard({
         : '14d'
       : chartWindow;
 
-  const winningAdsCount = useMemo(
-    () => ads.filter((a) => (a.activeDays ?? 0) >= 14).length,
+  // Same day count as the radar (falls back to the platform-reported start date).
+  const longRunningAdsCount = useMemo(
+    () => ads.filter((a) => (adActiveDaysCount(a) ?? 0) >= 14).length,
     [ads]
   );
+  // ROAS over experiments in the workspace currency only; summing VND spend with USD revenue means nothing.
+  const roasCurrency = (workspace?.reportingCurrency || currency).toUpperCase();
   const blendedRoas = useMemo(() => {
     let spend = 0;
     let rev = 0;
     for (const e of experiments) {
+      if ((e.currency || '').toUpperCase() !== roasCurrency) continue;
       spend += e.currentSpend || 0;
       rev += e.currentRevenue || 0;
     }
     return spend > 0 ? rev / spend : null;
-  }, [experiments]);
+  }, [experiments, roasCurrency]);
+  const competitorStoreCount = stores.filter((s) => !s.isOwnStore && !s.isArchived).length;
 
   const openHunter = () => {
     if (onOpenNicheHunter) onOpenNicheHunter();
@@ -444,7 +532,7 @@ export function CompetitorDashboard({
   /* ──────────────────────────────────────────────────────────────────────────
    * EMPTY WORKSPACE: Quiet Precision 3-Step Onboarding Playbook
    * ────────────────────────────────────────────────────────────────────────── */
-  if (!stores.length && !customNiches.length) {
+  if (!stores.length && !customNiches.length && !products.length) {
     return (
       <div className="space-y-5">
         <section className="crh-card p-6 sm:p-8 relative overflow-hidden">
@@ -605,6 +693,12 @@ export function CompetitorDashboard({
         tertiary: d.adsCount,
       }));
 
+  // Distribution: the whole band is quiet grey, products with R/TR are the data hue, Win & Trend the warm accent.
+  // Full class names (not template-built) so Tailwind can see them.
+  const seriesFill = isDistributionChart
+    ? { primary: 'bg-slate-300', secondary: 'bg-cerulean-500', tertiary: 'bg-coral-500' }
+    : { primary: 'bg-coral-500', secondary: 'bg-cerulean-500', tertiary: 'bg-slate-400' };
+  const seriesRing = { primary: 'border-coral-500', secondary: 'border-cerulean-500', tertiary: 'border-slate-400' };
   const chartLegend = isDistributionChart
     ? {
         primary: 'SP theo dải giá',
@@ -612,7 +706,7 @@ export function CompetitorDashboard({
         tertiary: 'Win & Trend',
       }
     : {
-        primary: 'Sản phẩm mới',
+        primary: 'SP thu thập',
         secondary: 'Tín hiệu R/TR',
         tertiary: 'Quảng cáo Ads',
       };
@@ -631,8 +725,11 @@ export function CompetitorDashboard({
     ...activeSeries.map((d) => Math.max(d.primary, d.secondary, d.tertiary))
   );
   const niceMax = Math.ceil(maxVal / 4) * 4;
+  // Price bands are categories (bars centred in equal bands); days are a continuous axis (points at the edges).
   const xAt = (i: number) =>
-    padL + (activeSeries.length <= 1 ? 0 : (i / (activeSeries.length - 1)) * plotW);
+    isDistributionChart
+      ? padL + ((i + 0.5) / Math.max(1, activeSeries.length)) * plotW
+      : padL + (activeSeries.length <= 1 ? 0 : (i / (activeSeries.length - 1)) * plotW);
   const yAt = (v: number) => padT + plotH - (v / niceMax) * plotH;
 
   const primaryPts = activeSeries.map((d, i) => ({ x: xAt(i), y: yAt(d.primary) }));
@@ -662,56 +759,76 @@ export function CompetitorDashboard({
   const activeXPercent = activeSeries.length > 1 ? (xAt(activePointIdx) / chartW) * 100 : 50;
   const tooltipClampedLeft = Math.max(16, Math.min(82, activeXPercent));
 
+  // Each KPI shows its value and one neutral baseline. Win/Trend are shares of products that have R/TR;
+  // with no R/TR at all there is no share to show ("—"), not 0%.
+  const tracked = nicheRadar.totals.trackedProducts;
+  const shareOfTracked = (n: number) => (tracked > 0 ? `/${formatCompact(tracked)} R/TR` : '—');
+  const neutralTone = 'text-[var(--crh-ink-muted)]';
   const kpiStripItems = [
     {
       label: 'Sản phẩm Win',
       value: formatCompact(nicheRadar.totals.winning),
-      delta:
-        nicheRadar.totals.winning > 0
-          ? `${Math.round((nicheRadar.totals.winning / Math.max(1, nicheRadar.totals.trackedProducts)) * 100)}%`
-          : '0%',
-      deltaTone: nicheRadar.totals.winning > 0 ? 'text-emerald-600' : 'text-[var(--crh-ink-muted)]',
-      onClick: () => openRadar({ signal: RankSignalType.WINNING }),
+      delta: shareOfTracked(nicheRadar.totals.winning),
+      deltaTone: neutralTone,
+      hint: `Win: R ≤ #${rankThresholds.topRankThreshold} và TR ≤ #${rankThresholds.topTrendingThreshold}`,
+      onClick: () => openRadar({ signal: RankSignalType.WINNING, niche: 'ALL' }),
     },
     {
       label: 'Trend Creative',
       value: formatCompact(nicheRadar.totals.earlyTrend),
-      delta:
-        nicheRadar.totals.earlyTrend > 0
-          ? `${Math.round((nicheRadar.totals.earlyTrend / Math.max(1, nicheRadar.totals.trackedProducts)) * 100)}%`
-          : '0%',
-      deltaTone: nicheRadar.totals.earlyTrend > 0 ? 'text-coral-600' : 'text-[var(--crh-ink-muted)]',
-      onClick: () => openRadar({ signal: RankSignalType.EARLY_TREND }),
+      delta: shareOfTracked(nicheRadar.totals.earlyTrend),
+      deltaTone: neutralTone,
+      hint: `Trend: TR ≤ #${rankThresholds.topTrendingThreshold}, R chưa vào top`,
+      onClick: () => openRadar({ signal: RankSignalType.EARLY_TREND, niche: 'ALL' }),
     },
     {
       label: 'Sản phẩm',
       value: formatCompact(products.length),
-      delta: `${trackedSharePct}%`,
-      deltaTone: trackedSharePct > 0 ? 'text-emerald-600' : 'text-[var(--crh-ink-muted)]',
+      delta: `${formatCompact(tracked)} R/TR`,
+      deltaTone: neutralTone,
+      hint: `${trackedSharePct}% sản phẩm có R hoặc TR`,
       onClick: () => onNavigate('products'),
     },
     {
       label: 'Store đối thủ',
-      value: formatCompact(stores.length),
+      value: formatCompact(competitorStoreCount),
       delta: `${activeNichesList.length} ngách`,
-      deltaTone: 'text-[var(--crh-ink-muted)]',
+      deltaTone: neutralTone,
+      hint: 'Không tính store của công ty',
       onClick: () => onNavigate('stores'),
     },
     {
       label: 'Quảng cáo Ads',
       value: formatCompact(ads.length),
-      delta: winningAdsCount > 0 ? `+${winningAdsCount} win` : `${jobs.length} job`,
-      deltaTone: winningAdsCount > 0 ? 'text-emerald-600' : 'text-[var(--crh-ink-muted)]',
+      delta: ads.length > 0 ? `${formatCompact(longRunningAdsCount)} ≥14 ngày` : '—',
+      deltaTone: neutralTone,
+      hint: 'Quảng cáo chạy từ 14 ngày trở lên',
       onClick: () => onNavigate('ads'),
     },
     {
       label: 'Thử nghiệm',
-      value: blendedRoas != null ? `${blendedRoas.toFixed(1)}x` : formatCompact(experiments.length),
-      delta: blendedRoas != null ? `${experiments.length} camp` : `${experiments.length} camp`,
-      deltaTone: blendedRoas != null && blendedRoas >= 2 ? 'text-emerald-600' : 'text-[var(--crh-ink-muted)]',
+      value: formatCompact(experiments.length),
+      delta: blendedRoas != null ? `ROAS ${blendedRoas.toFixed(1)}x` : '—',
+      deltaTone: neutralTone,
+      hint: `ROAS gộp các thử nghiệm bằng ${roasCurrency}`,
       onClick: () => onNavigate('experiments'),
     },
   ];
+
+  const downloadDigest = () => {
+    const md = buildWeeklyDigest({
+      workspaceName: workspace?.name || 'Workspace',
+      weekly,
+      priceChanges: insights.changes,
+      occasions: occasionStrip,
+    });
+    const href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = `ban-tin-rnd-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(href);
+  };
 
   const renderExpandableProductRow = (entry: {
     product: Product;
@@ -954,22 +1071,68 @@ export function CompetitorDashboard({
                 key={item.label}
                 type="button"
                 onClick={item.onClick}
+                title={item.hint}
                 className="px-3.5 py-3.5 text-left hover:bg-[var(--crh-surface-tonal)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-coral-500 min-w-0"
               >
                 <dt className="text-[11px] font-medium text-[var(--crh-ink-muted)] truncate">
                   {item.label}
                 </dt>
-                <dd className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap">
+                <dd className="mt-1 flex items-baseline gap-1.5 whitespace-nowrap min-w-0">
                   <span className="font-mono text-[19px] font-extrabold tracking-tight tabular-nums text-[var(--crh-ink)] leading-none">
                     {item.value}
                   </span>
-                  <span className={`font-mono text-[10.5px] font-semibold tabular-nums ${item.deltaTone}`}>
+                  <span className={`font-mono text-[10.5px] font-semibold tabular-nums truncate min-w-0 ${item.deltaTone}`}>
                     {item.delta}
                   </span>
                 </dd>
               </button>
             ))}
           </dl>
+
+          {/* 1b. Upcoming occasions for the workspace market — click opens Products filtered by that occasion */}
+          {occasionStrip.length > 0 && (
+            <section aria-label="Dịp sắp tới" className="crh-card p-3.5">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <h3 className="text-[12px] font-bold text-[var(--crh-ink)]">
+                  Dịp sắp tới · {(workspace?.targetMarket || 'US').toUpperCase()}
+                </h3>
+                <span
+                  className="text-[10.5px] text-[var(--crh-ink-muted)]"
+                  title={`Nghiên cứu từ ${OCCASION_LEAD_WEEKS.research} tuần trước dịp, chốt thiết kế ${OCCASION_LEAD_WEEKS.designLock} tuần, chạy ads ${OCCASION_LEAD_WEEKS.adsLive} tuần. Sản phẩm được gắn dịp theo tên, tag và danh mục của store.`}
+                >
+                  Lịch {OCCASION_LEAD_WEEKS.research}/{OCCASION_LEAD_WEEKS.designLock}/{OCCASION_LEAD_WEEKS.adsLive} tuần
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                {occasionStrip.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onOpenOccasion?.(o.id)}
+                    disabled={!onOpenOccasion}
+                    title={`Nghiên cứu từ ${o.milestones.research.slice(8, 10)}/${o.milestones.research.slice(5, 7)} · chốt thiết kế ${o.milestones.designLock.slice(8, 10)}/${o.milestones.designLock.slice(5, 7)} · ads ${o.milestones.adsLive.slice(8, 10)}/${o.milestones.adsLive.slice(5, 7)}${o.approximate ? ' · ngày ước lượng theo mùa' : ''}`}
+                    className="rounded-xl border border-[var(--crh-border)] bg-white px-3 py-2.5 text-left hover:border-coral-300 hover:bg-coral-50/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-coral-500 min-w-0"
+                  >
+                    <div className="text-[12.5px] font-bold text-[var(--crh-ink)] truncate">{o.label}</div>
+                    <span className={`mt-1 inline-block max-w-full truncate rounded-full px-1.5 py-0.5 text-[10px] font-bold ${OCCASION_PHASE_TONE[o.phase]}`}>
+                      {OCCASION_PHASE_LABELS[o.phase]}
+                    </span>
+                    <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--crh-ink-muted)]">
+                      {o.approximate ? '~' : ''}
+                      {o.date.slice(8, 10)}/{o.date.slice(5, 7)} · {o.daysLeft < 0 ? 'vừa qua' : o.daysLeft === 0 ? 'hôm nay' : `${o.daysLeft} ngày`}
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--crh-ink)]">
+                      {o.total.toLocaleString('en-US')} SP
+                      <span className="text-[var(--crh-ink-muted)]"> · {o.ranked.toLocaleString('en-US')} R/TR</span>
+                    </div>
+                    <div className={`font-mono text-[11px] tabular-nums ${o.shortlisted > 0 ? 'text-amber-700' : 'text-[var(--crh-ink-muted)]'}`}>
+                      ★ {o.shortlisted.toLocaleString('en-US')} shortlist
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* 2. Smooth Multi-Series Interactive Chart (Dribbble Trends card) */}
           <section className="crh-card p-5 space-y-2.5">
@@ -984,18 +1147,18 @@ export function CompetitorDashboard({
                 </h2>
                 {resolvedChartMode !== 'price' && (
                   <div className="flex flex-wrap items-center gap-3.5 text-[11px] text-[var(--crh-ink-secondary)]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full border-2 border-coral-500 bg-[var(--crh-surface)]" />
-                      {chartLegend.primary}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full border-2 border-cerulean-500 bg-[var(--crh-surface)]" />
-                      {chartLegend.secondary}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full border-2 border-slate-400 bg-[var(--crh-surface)]" />
-                      {chartLegend.tertiary}
-                    </span>
+                    {(['primary', 'secondary', 'tertiary'] as const).map((k) => (
+                      <span key={k} className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 ${
+                            isDistributionChart
+                              ? `rounded-sm ${seriesFill[k]}`
+                              : `rounded-full border-2 bg-[var(--crh-surface)] ${seriesRing[k]}`
+                          }`}
+                        />
+                        {chartLegend[k]}
+                      </span>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1062,18 +1225,12 @@ export function CompetitorDashboard({
                   >
                     <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[var(--crh-surface)] border border-[var(--crh-border)] shadow-crh-pill text-[11px] font-mono tabular-nums whitespace-nowrap">
                       <span className="text-[var(--crh-ink-muted)] font-semibold">{activePoint.tooltipTitle}</span>
-                      <span className="inline-flex items-center gap-1 text-[var(--crh-ink)] font-bold">
-                        <span className="w-1.5 h-3 rounded-full bg-coral-500" />
-                        {activePoint.primary}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[var(--crh-ink)] font-bold">
-                        <span className="w-1.5 h-3 rounded-full bg-cerulean-500" />
-                        {activePoint.secondary}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[var(--crh-ink-secondary)] font-semibold">
-                        <span className="w-1.5 h-3 rounded-full bg-slate-400" />
-                        {activePoint.tertiary}
-                      </span>
+                      {(['primary', 'secondary', 'tertiary'] as const).map((k) => (
+                        <span key={k} className="inline-flex items-center gap-1 text-[var(--crh-ink)] font-bold">
+                          <span className={`w-1.5 h-3 rounded-full ${seriesFill[k]}`} />
+                          {activePoint[k].toLocaleString('en-US')}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1117,11 +1274,39 @@ export function CompetitorDashboard({
                       );
                     })}
 
+                    {/* Distribution: one bar per price band; R/TR and Win & Trend drawn inside it from the base. */}
+                    {isDistributionChart &&
+                      activeSeries.map((d, i) => {
+                        const bandW = plotW / Math.max(1, activeSeries.length);
+                        const w = Math.min(44, bandW * 0.62);
+                        const x = xAt(i) - w / 2;
+                        const base = padT + plotH;
+                        const bar = (v: number, cls: string, inset = 0) =>
+                          v > 0 ? (
+                            <rect
+                              x={x + inset}
+                              y={yAt(v)}
+                              width={w - inset * 2}
+                              height={Math.max(2, base - yAt(v))}
+                              rx={Math.min(4, (w - inset * 2) / 2)}
+                              className={cls}
+                            />
+                          ) : null;
+                        const active = i === activePointIdx;
+                        return (
+                          <g key={`bar-${d.key}`}>
+                            {bar(d.primary, active ? 'fill-slate-300' : 'fill-slate-200')}
+                            {bar(d.secondary, 'fill-cerulean-500')}
+                            {bar(d.tertiary, 'fill-coral-500', Math.min(4, w / 6))}
+                          </g>
+                        );
+                      })}
+
                     {/* Subtle warm coral vertical wash under primary curve */}
-                    {primaryArea && <path d={primaryArea} fill="url(#crhCoralAreaGrad)" />}
+                    {!isDistributionChart && primaryArea && <path d={primaryArea} fill="url(#crhCoralAreaGrad)" />}
 
                     {/* Series 3: Tertiary (Neutral Slate) */}
-                    {tertiaryCurve && (
+                    {!isDistributionChart && tertiaryCurve && (
                       <path
                         d={tertiaryCurve}
                         fill="none"
@@ -1131,7 +1316,7 @@ export function CompetitorDashboard({
                       />
                     )}
                     {/* Series 2: Secondary (Cerulean Blue) */}
-                    {secondaryCurve && (
+                    {!isDistributionChart && secondaryCurve && (
                       <path
                         d={secondaryCurve}
                         fill="none"
@@ -1141,7 +1326,7 @@ export function CompetitorDashboard({
                       />
                     )}
                     {/* Series 1: Primary (Signal Coral) */}
-                    {primaryCurve && (
+                    {!isDistributionChart && primaryCurve && (
                       <path
                         d={primaryCurve}
                         fill="none"
@@ -1152,7 +1337,7 @@ export function CompetitorDashboard({
                     )}
 
                     {/* Vertical dashed crosshair & coral pill on X-axis */}
-                    {activePoint && (
+                    {activePoint && !isDistributionChart && (
                       <g>
                         <line
                           x1={xAt(activePointIdx)}
@@ -1255,8 +1440,10 @@ export function CompetitorDashboard({
                 {(
                   [
                     ['signals', `Tín hiệu R/TR (${fallbackTopEntries.length})`],
+                    ['week', `Lên hạng 7d (${weeklyMoves.length})`],
                     ['new', `Sản phẩm mới 7d (${insights.newProducts.length})`],
                     ['changes', `Biến động giá (${insights.changes.length})`],
+                    ['converge', `Cùng tung (${weekly.convergence.length})`],
                     ['niches', `Ngách đang soi (${activeNichesList.length})`],
                   ] as const
                 ).map(([id, label]) => {
@@ -1280,13 +1467,24 @@ export function CompetitorDashboard({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => openRadar()}
-                className="mb-2 mr-1 text-[11px] font-semibold text-coral-600 hover:underline shrink-0"
-              >
-                Mở Radar →
-              </button>
+              <div className="mb-2 mr-1 flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={downloadDigest}
+                  title="Tải bản tin tuần (Markdown): ra mắt, vào/tăng hạng R/TR, đổi giá, đối thủ cùng tung, dịp sắp tới"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)]"
+                >
+                  <Download className="w-3 h-3" aria-hidden />
+                  Bản tin tuần
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openRadar()}
+                  className="text-[11px] font-semibold text-coral-600 hover:underline"
+                >
+                  Mở Radar →
+                </button>
+              </div>
             </div>
 
             {/* White Table Card seamlessly fused beneath active folder tab */}
@@ -1295,14 +1493,57 @@ export function CompetitorDashboard({
                 tableTab === 'signals' ? 'rounded-tl-none' : ''
               }`}
             >
-              {tableTab === 'niches' ? (
+              {tableTab === 'converge' ? (
+                <div className="overflow-x-auto">
+                  {weekly.convergence.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-[var(--crh-ink-muted)]">
+                      Chưa có dịp, người nhận hay loại sản phẩm nào được từ 2 đối thủ cùng tung trong 30 ngày.
+                      {weekly.storesWithLaunchDates < 2 && <> Hiện mới có {weekly.storesWithLaunchDates} đối thủ có ngày ra mắt.</>}
+                    </div>
+                  ) : (
+                    <table className="w-full min-w-[560px] text-xs text-left table-fixed">
+                      <thead className="border-b border-[var(--crh-border)] text-[10px] font-mono uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                        <tr>
+                          <th className="w-[180px] px-4 py-3 font-semibold">Khía cạnh</th>
+                          <th className="w-[64px] px-2 py-3 text-right font-semibold">Store</th>
+                          <th className="w-[64px] px-2 py-3 text-right font-semibold">SP</th>
+                          <th className="px-3 py-3 font-semibold">Mới nhất</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--crh-border)]">
+                        {weekly.convergence.slice(0, 12).map((c) => (
+                          <tr
+                            key={`${c.facet}:${c.key}`}
+                            onClick={() => (c.facet === 'occasion' && onOpenOccasion ? onOpenOccasion(c.key as OccasionId) : onOpenProduct(c.products[0]))}
+                            className="cursor-pointer hover:bg-[var(--crh-surface-tonal)] transition-colors"
+                          >
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-[var(--crh-ink)] truncate">{c.label}</div>
+                              <div className="text-[10px] text-[var(--crh-ink-muted)]">
+                                {c.facet === 'occasion' ? 'Dịp' : c.facet === 'recipient' ? 'Người nhận' : 'Loại SP'}
+                              </div>
+                            </td>
+                            <td className="px-2 py-3 text-right font-mono font-semibold tabular-nums text-[var(--crh-ink)]" title={c.stores.join(', ')}>
+                              {c.stores.length}
+                            </td>
+                            <td className="px-2 py-3 text-right font-mono tabular-nums text-[var(--crh-ink-secondary)]">{c.launches}</td>
+                            <td className="px-3 py-3 truncate text-[var(--crh-ink-secondary)]" title={c.products[0]?.title}>
+                              {c.products[0]?.title}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              ) : tableTab === 'niches' ? (
                 <div className="overflow-x-auto">
                   {activeNichesList.length === 0 ? (
                     <div className="p-8 text-center text-xs text-[var(--crh-ink-muted)]">
                       Chưa có ngách phân loại. Bấm <strong>Săn Ngách</strong> để bắt đầu.
                     </div>
                   ) : (
-                    <table className="w-full text-xs text-left table-fixed">
+                    <table className="w-full min-w-[560px] text-xs text-left table-fixed">
                       <thead className="border-b border-[var(--crh-border)] text-[10px] font-mono uppercase tracking-wider text-[var(--crh-ink-muted)]">
                         <tr>
                           <th className="px-4 py-3 font-semibold">Ngách</th>
@@ -1350,8 +1591,9 @@ export function CompetitorDashboard({
                   )}
                 </div>
               ) : (
-                <div className="w-full">
-                  <table className="w-full text-xs text-left table-fixed">
+                <div className="w-full overflow-x-auto">
+                  {/* Fixed columns total ~450px: below ~640px the table scrolls instead of crushing the product column. */}
+                  <table className="w-full min-w-[640px] text-xs text-left table-fixed">
                     <thead className="border-b border-[var(--crh-border)] text-[10px] font-mono uppercase tracking-wider text-[var(--crh-ink-muted)]">
                       <tr>
                         <th className="w-[70px] pl-4 pr-2 py-3 font-semibold">Ngày</th>
@@ -1383,11 +1625,40 @@ export function CompetitorDashboard({
                           })
                         )}
 
+                      {tableTab === 'week' &&
+                        (weeklyMoves.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 py-8 text-center text-xs text-[var(--crh-ink-muted)]">
+                              Chưa có sản phẩm đối thủ vào hoặc tăng ít nhất 3 bậc trong R/TR 7 ngày qua.
+                              {trackingSinceLabel && <> Đang theo dõi từ {trackingSinceLabel}.</>}
+                            </td>
+                          </tr>
+                        ) : (
+                          weeklyMoves.slice(0, 10).map((m) => {
+                            const found = nicheRadar.entries.find((e) => e.product.id === m.product.id);
+                            return renderExpandableProductRow({
+                              product: m.product,
+                              storeName: m.storeName,
+                              niche: found?.niche || m.product.niche || 'Chung',
+                              signal: found?.metrics.signal || RankSignalType.UNTRACKED,
+                              rCurrent: found?.metrics.rCurrent ?? null,
+                              trCurrent: found?.metrics.trCurrent ?? null,
+                              rDelta7d: found?.metrics.rDelta7d ?? null,
+                              dateLabel: m.from === null ? `Vào ${m.field === 'salesRank' ? 'R' : 'TR'}` : `↑${m.from - m.to}`,
+                            });
+                          })
+                        ))}
+
                       {tableTab === 'new' &&
                         (insights.newProducts.length === 0 ? (
                           <tr>
                             <td colSpan={7} className="px-4 py-8 text-center text-xs text-[var(--crh-ink-muted)]">
-                              Chưa có sản phẩm mới trong 7 ngày gần đây.
+                              Chưa có sản phẩm đối thủ ra mắt trong 7 ngày (theo ngày đăng trên store).
+                              {weekly.storesWithLaunchDates === 0 ? (
+                                <> Chưa store nào có ngày đăng — crawl lại store để lấy.</>
+                              ) : (
+                                trackingSinceLabel && <> Đang theo dõi từ {trackingSinceLabel}.</>
+                              )}
                             </td>
                           </tr>
                         ) : (
@@ -1401,8 +1672,8 @@ export function CompetitorDashboard({
                               rCurrent: found?.metrics.rCurrent ?? p.salesRank ?? null,
                               trCurrent: found?.metrics.trCurrent ?? p.trendingRank ?? null,
                               rDelta7d: found?.metrics.rDelta7d ?? null,
-                              dateLabel: p.createdAt
-                                ? new Date(p.createdAt).toLocaleDateString('vi-VN', {
+                              dateLabel: p.sourcePublishedAt || p.createdAt
+                                ? new Date((p.sourcePublishedAt || p.createdAt)!).toLocaleDateString('vi-VN', {
                                     day: '2-digit',
                                     month: '2-digit',
                                   })
@@ -1415,7 +1686,8 @@ export function CompetitorDashboard({
                         (insights.changes.length === 0 ? (
                           <tr>
                             <td colSpan={7} className="px-4 py-8 text-center text-xs text-[var(--crh-ink-muted)]">
-                              Chưa có thay đổi giá trong 7 ngày. Lịch sử giá tự ghi nhận ở các lần crawl tiếp theo.
+                              Chưa có thay đổi giá trong 7 ngày.
+                              {trackingSinceLabel && <> Đang theo dõi từ {trackingSinceLabel}.</>}
                             </td>
                           </tr>
                         ) : (
@@ -1483,8 +1755,8 @@ export function CompetitorDashboard({
                 <span className="font-mono text-xl font-extrabold tabular-nums text-[var(--crh-ink)]">
                   {activeNichesList.length}
                 </span>
-                <span className="font-mono text-xs font-semibold text-emerald-600 tabular-nums">
-                  +{stores.length} store
+                <span className="font-mono text-xs font-semibold text-[var(--crh-ink-muted)] tabular-nums">
+                  {competitorStoreCount} store
                 </span>
               </div>
             </div>
@@ -1497,8 +1769,8 @@ export function CompetitorDashboard({
                   <span className="font-mono text-xl font-extrabold tabular-nums text-[var(--crh-ink)]">
                     {nicheRadar.totals.trackedProducts.toLocaleString('en-US')}
                   </span>
-                  <span className="font-mono text-xs font-semibold text-emerald-600 tabular-nums">
-                    {trackedSharePct}%
+                  <span className="font-mono text-xs font-semibold text-[var(--crh-ink-muted)] tabular-nums">
+                    {trackedSharePct}% catalog
                   </span>
                 </div>
               </div>
@@ -1506,7 +1778,7 @@ export function CompetitorDashboard({
                 winning={nicheRadar.totals.winning}
                 earlyTrend={nicheRadar.totals.earlyTrend}
                 evergreen={nicheRadar.totals.evergreen}
-                centerLabel={`${trackedSharePct}%`}
+                tracked={nicheRadar.totals.trackedProducts}
               />
             </div>
 
@@ -1521,7 +1793,7 @@ export function CompetitorDashboard({
                 <button
                   key={row.label}
                   type="button"
-                  onClick={() => openRadar({ signal: row.signal })}
+                  onClick={() => openRadar({ signal: row.signal, niche: 'ALL' })}
                   className="w-full flex items-center justify-between py-0.5 text-left hover:text-coral-600 transition-colors"
                 >
                   <dt className="inline-flex items-center gap-2 text-[var(--crh-ink-secondary)] font-medium">
@@ -1594,8 +1866,8 @@ export function CompetitorDashboard({
                 <span className="font-mono text-xl font-extrabold tabular-nums text-[var(--crh-ink)]">
                   {ads.length.toLocaleString('en-US')}
                 </span>
-                <span className="font-mono text-xs font-semibold text-emerald-600 tabular-nums">
-                  {winningAdsCount > 0 ? `+${winningAdsCount} win` : `${jobs.length} job`}
+                <span className="font-mono text-xs font-semibold text-[var(--crh-ink-muted)] tabular-nums">
+                  {ads.length > 0 ? `${longRunningAdsCount} ≥14 ngày` : '—'}
                 </span>
               </div>
             </div>
@@ -1604,26 +1876,19 @@ export function CompetitorDashboard({
             <div className="px-2 pt-2 pb-1">
               <div className="grid grid-cols-7 gap-2.5 items-end h-24">
                 {pulse7d.map((d, idx) => {
-                  const total = d.productsCount + d.adsCount + d.jobsCount;
-                  const heightPct = total === 0 ? 12 : Math.max(24, Math.round((total / maxPulse7d) * 100));
+                  const total = d.jobsCount;
+                  // Zero is an empty track; any activity is at least visible, scaled to the busiest day.
+                  const heightPct = total === 0 ? 0 : Math.max(10, Math.round((total / maxPulse7d) * 100));
                   const isToday = idx === pulse7d.length - 1;
-                  const barTone =
-                    total === 0
-                      ? 'bg-cerulean-400/25'
-                      : isToday
-                        ? 'bg-coral-500'
-                        : idx % 2 === 0
-                          ? 'bg-cerulean-400'
-                          : 'bg-cerulean-500';
                   return (
                     <div
                       key={d.key}
-                      title={`${d.shortDate}: ${d.productsCount} SP · ${d.adsCount} Ads · ${d.jobsCount} Jobs`}
+                      title={`${d.shortDate}: ${d.jobsCount} job crawl · ${d.productsCount} SP thu thập · ${d.adsCount} Ads`}
                       className="flex flex-col items-center gap-1.5 h-full justify-end"
                     >
                       <div className="w-4 flex-1 rounded-full bg-[var(--crh-surface-subtle)] flex items-end overflow-hidden p-[2px]">
                         <div
-                          className={`w-full rounded-full transition-all duration-300 ${barTone}`}
+                          className="w-full rounded-full transition-[height] duration-300 bg-cerulean-500"
                           style={{ height: `${heightPct}%` }}
                         />
                       </div>
@@ -1654,14 +1919,20 @@ export function CompetitorDashboard({
               <div className="flex items-center justify-between">
                 <dt className="text-[var(--crh-ink-secondary)]">Biến động giá (7d)</dt>
                 <dd className="font-mono font-bold tabular-nums text-[var(--crh-ink)] flex items-center gap-1">
-                  {insights.changes.length > 0 && (
-                    insights.changes[0].changePct < 0 ? (
-                      <TrendingDown className="w-3 h-3 text-coral-500" />
-                    ) : (
-                      <TrendingUp className="w-3 h-3 text-emerald-600" />
-                    )
+                  {insights.changes.length > 0 ? (
+                    <span className="inline-flex items-center gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-0.5" title="Giảm giá">
+                        <TrendingDown className="w-3 h-3 text-[var(--crh-ink-muted)]" />
+                        {insights.changes.filter((c) => c.changePct < 0).length}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5" title="Tăng giá">
+                        <TrendingUp className="w-3 h-3 text-[var(--crh-ink-muted)]" />
+                        {insights.changes.filter((c) => c.changePct > 0).length}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>0</span>
                   )}
-                  <span>{insights.changes.length}</span>
                 </dd>
               </div>
               <div className="flex items-center justify-between">
@@ -1672,7 +1943,7 @@ export function CompetitorDashboard({
                     onClick={() => onNavigate('jobs')}
                     className="text-cerulean-600 hover:text-coral-600 transition-colors"
                   >
-                    {jobs.length} job →
+                    {(jobTotals?.total ?? jobs.length).toLocaleString('en-US')} job →
                   </button>
                 </dd>
               </div>

@@ -25,7 +25,9 @@ import {
   Layers,
   Store,
   Package,
+  CircleDashed,
 } from 'lucide-react';
+import { jobTotalsFromList, summarizeJobTotals, type JobTotals } from '../lib/job-totals';
 
 interface CollectionSettings {
   enabled: boolean;
@@ -36,7 +38,10 @@ interface CollectionSettings {
 }
 
 interface JobsViewProps {
+  /** Active jobs plus the most recent finished ones. */
   jobs: CollectionJob[];
+  /** Counts over the whole history; every number on this screen comes from here. */
+  jobTotals?: JobTotals;
   workspaceId: string;
   defaultMarket?: string;
   isAdmin: boolean;
@@ -48,6 +53,7 @@ type StatusFilter = 'all' | 'active' | 'succeeded' | 'partial' | 'issues';
 
 export function JobsView({
   jobs,
+  jobTotals,
   workspaceId,
   defaultMarket = 'US',
   isAdmin,
@@ -96,24 +102,9 @@ export function JobsView({
   const inputHostAllowed = parsedInputHost ? allowed.includes(parsedInputHost) : null;
 
   const stats = useMemo(() => {
-    let active = 0;
-    let succeeded = 0;
-    let partial = 0;
-    let issues = 0;
-    let retryableCount = 0;
-    for (const j of jobs) {
-      if ([JobState.QUEUED, JobState.RUNNING, JobState.RETRY_SCHEDULED].includes(j.state as any)) active++;
-      else if (j.state === JobState.SUCCEEDED) succeeded++;
-      else if (j.state === JobState.PARTIAL) {
-        partial++;
-        if (j.errorCode !== 'PAGE_LIMIT') retryableCount++;
-      } else {
-        issues++;
-        if (j.state !== JobState.CANCELLED) retryableCount++;
-      }
-    }
-    return { total: jobs.length, active, succeeded, partial, issues, retryableCount };
-  }, [jobs]);
+    const t = summarizeJobTotals(jobTotals ?? jobTotalsFromList(jobs));
+    return { total: t.total, active: t.active, succeeded: t.succeeded, partial: t.partial, issues: t.issues, retryableCount: t.retryable };
+  }, [jobs, jobTotals]);
 
   const filteredJobs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -337,11 +328,12 @@ export function JobsView({
       })()}
 
       {/* KPI Filter Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           { key: 'all' as StatusFilter, label: 'Tổng số job', value: stats.total, icon: Layers, tone: 'text-slate-700 bg-slate-100' },
           { key: 'active' as StatusFilter, label: 'Đang chạy / Chờ', value: stats.active, icon: Clock, tone: 'text-sky-700 bg-sky-100' },
           { key: 'succeeded' as StatusFilter, label: 'Hoàn thành', value: stats.succeeded, icon: CheckCircle2, tone: 'text-emerald-700 bg-emerald-100' },
+          { key: 'partial' as StatusFilter, label: 'Một phần', value: stats.partial, icon: CircleDashed, tone: 'text-amber-700 bg-amber-100' },
           { key: 'issues' as StatusFilter, label: 'Bị chặn / Lỗi', value: stats.issues, icon: AlertTriangle, tone: 'text-rose-700 bg-rose-100' },
         ].map((kpi) => {
           const Icon = kpi.icon;
@@ -580,7 +572,7 @@ export function JobsView({
         <div className="p-4 sm:px-5 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Lịch sử crawl ({filteredJobs.length.toLocaleString('en-US')}/{jobs.length.toLocaleString('en-US')})
+              Lịch sử crawl ({filteredJobs.length.toLocaleString('en-US')}/{stats.total.toLocaleString('en-US')})
             </h3>
             <span className="text-[11px] text-slate-500 hidden md:inline">· Lỗi không bao giờ xóa giá cũ</span>
             {stats.retryableCount > 0 && settings?.enabled !== false && (
@@ -593,7 +585,7 @@ export function JobsView({
                 <RotateCcw className={`w-3 h-3 ${retryingAll ? 'animate-spin' : ''}`} aria-hidden />
                 {retryingAll
                   ? 'Đang xếp lại...'
-                  : `Chạy lại các job lỗi (${stats.retryableCount.toLocaleString('en-US')})`}
+                  : `Chạy lại job lỗi / một phần (${stats.retryableCount.toLocaleString('en-US')})`}
               </button>
             )}
           </div>

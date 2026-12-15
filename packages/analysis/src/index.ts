@@ -9,3 +9,7 @@ export type RankedOpportunityCandidate = import('./opportunity-score').RankedPro
 export * from './product-group';
 export * from './niche-ranking';
 export * from './ad-velocity';
+export * from './product-facets';
+export * from './occasion-calendar';
+export * from './weekly-signals';
+export * from './seasonality';

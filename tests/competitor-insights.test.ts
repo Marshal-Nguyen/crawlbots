@@ -42,17 +42,27 @@ describe('competitor insights', () => {
     expect(insights.changes[0].changePct).toBeCloseTo(18 / 22 - 1, 6);
   });
 
-  it('treats products that appear after the store was first crawled as new, ignoring the company store', () => {
-    expect(insights.newProducts.map((p) => p.title)).toEqual(['Cat Christmas Ornament']);
+  it('never calls a product new just because the crawler first saw it this week', () => {
+    // Regression: a store first crawled partly, then fully weeks later, showed 9,656 old products as "new".
+    expect(insights.newProducts).toEqual([]);
+    const rivalB = StoreSchema.parse({ id: 's3333333-3333-3333-3333-333333333333', workspaceId: ws, name: 'Newcomer', domain: 'new.example', url: 'https://new.example' });
+    const partial = product(rivalB.id, 'Mug A', 10, [[10, 20]]);
+    const fullCatalogThisWeek = [product(rivalB.id, 'Mug B', 12, [[12, 1]]), product(rivalB.id, 'Mug C', 14, [[14, 1]])];
+    expect(buildCompetitorInsights([partial, ...fullCatalogThisWeek], [own, rivalB], { now }).newProducts).toEqual([]);
   });
 
-  it('does not call a whole catalog "new" when the store was crawled for the first time this week', () => {
-    // Regression: the first crawl of a competitor listed all 300 of its products as new.
-    const rivalB = StoreSchema.parse({ id: 's3333333-3333-3333-3333-333333333333', workspaceId: ws, name: 'Newcomer', domain: 'new.example', url: 'https://new.example' });
-    const firstCrawl = [product(rivalB.id, 'Mug A', 10, [[10, 3]]), product(rivalB.id, 'Mug B', 12, [[12, 3]])];
-    const later = product(rivalB.id, 'Mug C', 14, [[14, 1]]);
-    const result = buildCompetitorInsights([...firstCrawl, later], [own, rivalB], { now });
-    expect(result.newProducts.map((p) => p.title)).toEqual(['Mug C']);
+  it('ignores the company store even when it launches', () => {
+    const ours = { ...product(own.id, 'Our New Mug', 20, [[20, 1]]), sourcePublishedAt: new Date(now - day).toISOString() };
+    expect(buildCompetitorInsights([...products, ours], [own, rivalA], { now }).newProducts).toEqual([]);
+  });
+
+  it('uses the store launch date when known: backfilled old products are not new, a fresh launch is', () => {
+    // A deeper crawl first saw both products yesterday; only the store's published_at tells them apart.
+    const old = { ...product(rivalA.id, 'Old Flask', 30, [[30, 1]]), sourcePublishedAt: new Date(now - 400 * day).toISOString() };
+    const fresh = { ...product(rivalA.id, 'Fresh Flask', 30, [[30, 1]]), sourcePublishedAt: new Date(now - 3 * day).toISOString() };
+    const result = buildCompetitorInsights([...products, old, fresh], [own, rivalA], { now });
+    expect(result.newProducts.map((p) => p.title)).toContain('Fresh Flask');
+    expect(result.newProducts.map((p) => p.title)).not.toContain('Old Flask');
   });
 
   it('has no comparison when no store is marked as the company', () => {

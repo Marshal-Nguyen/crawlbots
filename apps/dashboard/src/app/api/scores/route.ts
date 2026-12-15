@@ -18,13 +18,21 @@ async function GETHandler(req: Request) {
 
     const products = await dbRepository.getProducts(workspaceId, { includeDemo });
     const scorecards = await dbRepository.getScorecards(workspaceId);
-    const rankedCandidates = rankOpportunityCandidates(products, scorecards);
+    const { rankedCandidates, topCandidate, rankingRuleDescription } = rankOpportunityCandidates(products, scorecards);
 
+    // Only scored products, without the embedded product documents: the dashboard already holds the catalog
+    // (it rebuilds rankings client-side), and echoing every product three times made this response ~120 MB
+    // on large workspaces.
+    const slim = ({ product: _product, ...rest }: (typeof rankedCandidates)[number]) => rest;
     return NextResponse.json({
       success: true,
       data: {
         scorecards,
-        rankedCandidates,
+        rankedCandidates: {
+          rankedCandidates: rankedCandidates.map(slim),
+          topCandidate: topCandidate ? slim(topCandidate) : null,
+          rankingRuleDescription,
+        },
       },
     });
   } catch (err: any) {

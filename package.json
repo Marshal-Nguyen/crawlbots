@@ -12,7 +12,8 @@
     "lint": "pnpm -r run lint",
     "db:migrate": "pnpm --filter @crh/db migrate",
     "db:bootstrap": "pnpm --filter @crh/db bootstrap",
-    "tunnel": "node scripts/start-tunnel.mjs"
+    "tunnel": "node scripts/start-tunnel.mjs",
+    "test:proxy": "vitest run -c vitest.proxy.config.ts"
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "15.5.29",

@@ -22,6 +22,8 @@ import {
 import { NicheRadarView, type NicheRadarLaunchIntent, type RankSnapshotPayload } from '@/components/NicheRadarView';
 import { SectionTabs } from '@/components/SectionTabs';
 import { CompetitorDashboard } from '@/components/dashboard/CompetitorDashboard';
+import { ensureCrawlHostAllowed } from '@/lib/collection-hosts';
+import { jobTotalsFromList, RECENT_FINISHED_JOBS, summarizeJobTotals, type JobTotals } from '@/lib/job-totals';
 import {
   Workspace,
   WorkspaceUpdateInput,
@@ -38,6 +40,8 @@ import {
 import {
   RankedOpportunityCandidate,
   rankOpportunityCandidates,
+  isAddOnListing,
+  type OccasionId,
   ScoreCriteriaInput,
   ScoreWeightsInput,
 } from '@crh/analysis';
@@ -96,6 +100,8 @@ export default function DashboardPage() {
   const [needsLogin,setNeedsLogin] = useState(false);
   const [loadError,setLoadError] = useState('');
   const [mutationError,setMutationError] = useState('');
+  // Sections whose data failed to load; the rest of the workspace still works and this stays visible until reload.
+  const [degradedSections,setDegradedSections] = useState<string[]>([]);
   const [mutationNotice,setMutationNotice] = useState('');
   const [creatingWorkspace,setCreatingWorkspace] = useState(false);
   const [editingWorkspace,setEditingWorkspace] = useState(false);
@@ -111,6 +117,8 @@ export default function DashboardPage() {
   useEffect(()=>{setMutationError('');setMutationNotice('');},[activeTab]);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
+  const [productsOccasionIntent, setProductsOccasionIntent] = useState<OccasionId | null>(null);
+  const consumeOccasionIntent = useCallback(() => setProductsOccasionIntent(null), []);
   const [selectedStoreFilter, setSelectedStoreFilter] = useState<string>('ALL');
   const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
   const [experimentPrefill, setExperimentPrefill] = useState<ExperimentPrefill | null>(null);
@@ -128,6 +136,8 @@ export default function DashboardPage() {
   const [ads, setAds] = useState<Ad[]>([]);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [jobs, setJobs] = useState<CollectionJob[]>([]);
+  // Counts over the whole job history (the list holds active + recent finished jobs only).
+  const [jobTotals, setJobTotals] = useState<JobTotals | null>(null);
   const [workerHealth, setWorkerHealth] = useState<{ online: boolean; lastSeenAt: string | null } | null>(null);
   const [costScenarios, setCostScenarios] = useState<CostScenarioRecord[]>([]);
   const [scorecards, setScorecards] = useState<ScorecardRecord[]>([]);
@@ -220,13 +230,37 @@ export default function DashboardPage() {
     const controller=new AbortController();setLoading(true);setLoadError('');
     async function load(){
       try{
-        const routes=['stores','products','ads','experiments','jobs','profit-calc','scores','niches'];
-        const data=await Promise.all(routes.map(async(route)=>{const response=await fetch(`/api/${route}?workspaceId=${encodeURIComponent(targetWsId)}`,{signal:controller.signal});const result=await response.json();if(!response.ok){if(response.status===401)setNeedsLogin(true);throw new Error(apiErrorMessage(result.error));}return result.data;}));
+        // Stores and products are required (every screen reads them); the rest load independently so one
+        // failing endpoint degrades its own section instead of blocking the whole workspace.
+        const routes=[
+          {route:'stores',label:'Store',required:true,empty:[]},
+          {route:'products',label:'Sản phẩm',required:true,empty:[]},
+          {route:'ads',label:'Quảng cáo',required:false,empty:[]},
+          {route:'experiments',label:'Thử nghiệm',required:false,empty:[]},
+          {route:'jobs',label:'Tiến trình crawl',required:false,empty:[]},
+          {route:'profit-calc',label:'Tính lợi nhuận',required:false,empty:[]},
+          {route:'scores',label:'Chấm điểm',required:false,empty:{scorecards:[]}},
+          {route:'niches',label:'Ngách',required:false,empty:[]},
+        ] as const;
+        let loadedJobTotals:JobTotals|null=null;
+        const settled=await Promise.allSettled(routes.map(async({route})=>{
+          const extra=route==='jobs'?`&recentFinished=${RECENT_FINISHED_JOBS}`:'';
+          const response=await fetch(`/api/${route}?workspaceId=${encodeURIComponent(targetWsId)}${extra}`,{signal:controller.signal});
+          const result=await response.json();
+          if(!response.ok){if(response.status===401)setNeedsLogin(true);throw new Error(apiErrorMessage(result.error));}
+          if(route==='jobs')loadedJobTotals=result.totals??null;
+          return result.data;
+        }));
         if(controller.signal.aborted || activeWorkspaceIdRef.current !== targetWsId)return;
-        setStores(data[0]);setProducts(data[1]);setAds(data[2]);setExperiments(data[3]);setJobs(data[4]);setCostScenarios(data[5]);setScorecards(data[6].scorecards||[]);setCustomNiches(data[7]||[]);
+        const requiredFailure=settled.find((r,i)=>r.status==='rejected'&&routes[i]!.required);
+        if(requiredFailure&&requiredFailure.status==='rejected')throw requiredFailure.reason;
+        const data:any[]=settled.map((r,i)=>r.status==='fulfilled'?r.value:routes[i]!.empty);
+        setDegradedSections(routes.filter((_,i)=>settled[i]!.status==='rejected').map((r)=>r.label));
+        setStores(data[0]);setProducts(data[1]);setAds(data[2]);setExperiments(data[3]);setJobs(data[4]);setJobTotals(loadedJobTotals);setCostScenarios(data[5]);setScorecards(data[6].scorecards||[]);setCustomNiches(data[7]||[]);
         const requested=new URLSearchParams(window.location.search).get('productId');
         const product=data[1].find((p:Product)=>p.id===requested);
-        setSelectedProductId(product?.id||data[1][0]?.id||null);
+        // Only an explicit choice goes into the URL; views fall back to the first product on their own (selectedProduct).
+        setSelectedProductId(product?.id||null);
         setInvalidRequestedProductId(requested&&!product?requested:null);
         setRankedCandidates(rankOpportunityCandidates(data[1],data[6].scorecards||[]).allCandidates);
       }catch(e){if(!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId)setLoadError(e instanceof Error?e.message:'Không thể tải workspace.');}
@@ -256,7 +290,7 @@ export default function DashboardPage() {
 
     const wsProducts = products.filter((p) => p.workspaceId === newWsId);
     const stillValid = wsProducts.some((p) => p.id === selectedProductId);
-    const nextProdId = stillValid ? selectedProductId : wsProducts[0]?.id || null;
+    const nextProdId = stillValid ? selectedProductId : null;
     setSelectedProductId(nextProdId);
 
     // Recompute ranking for the newly selected workspace
@@ -281,10 +315,13 @@ export default function DashboardPage() {
     () => customNiches.filter((n) => n.workspaceId === activeWorkspaceId),
     [customNiches, activeWorkspaceId]
   );
-  const currentProducts = useMemo(
-    () => products.filter((p) => p.workspaceId === activeWorkspaceId),
-    [products, activeWorkspaceId]
-  );
+  // Checkout add-ons ("Engraving Option", "Shipping Protection", store gift cards) are not research
+  // candidates; every view works from the same list without them, and the catalog says how many were hidden.
+  const { currentProducts, hiddenAddOnCount } = useMemo(() => {
+    const inWorkspace = products.filter((p) => p.workspaceId === activeWorkspaceId);
+    const research = inWorkspace.filter((p) => !isAddOnListing(p.title, p.category));
+    return { currentProducts: research, hiddenAddOnCount: inWorkspace.length - research.length };
+  }, [products, activeWorkspaceId]);
   const currentAds = useMemo(
     () => ads.filter((a) => a.workspaceId === activeWorkspaceId),
     [ads, activeWorkspaceId]
@@ -304,6 +341,10 @@ export default function DashboardPage() {
     () => costScenarios.filter((c) => c.workspaceId === activeWorkspaceId),
     [costScenarios, activeWorkspaceId]
   );
+  const currentScorecards = useMemo(
+    () => scorecards.filter((sc) => sc.workspaceId === activeWorkspaceId),
+    [scorecards, activeWorkspaceId]
+  );
 
   const selectedProduct = useMemo(
     () => currentProducts.find((p) => p.id === selectedProductId) || currentProducts[0] || null,
@@ -318,14 +359,13 @@ export default function DashboardPage() {
     [selectedProduct, scorecards, activeWorkspaceId]
   );
 
+  const currentJobTotals = useMemo(() => jobTotals ?? jobTotalsFromList(currentJobs), [jobTotals, currentJobs]);
+  const jobSummary = useMemo(() => summarizeJobTotals(currentJobTotals), [currentJobTotals]);
   const runningJobsCount = useMemo(
     () => currentJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length,
     [currentJobs]
   );
-  const succeededJobsCount = useMemo(
-    () => currentJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length,
-    [currentJobs]
-  );
+  const succeededJobsCount = jobSummary.succeeded + jobSummary.partial;
   const hasActiveJobs = runningJobsCount > 0;
   currentProductsCountRef.current = currentProducts.length;
   const canManageCollection = user?.role === 'admin' || isWorkspaceAdmin;
@@ -340,7 +380,7 @@ export default function DashboardPage() {
       niches: currentNiches.length,
       ads: currentAds.length,
       experiments: currentExperiments.length,
-      jobs: currentJobs.length,
+      jobs: currentJobTotals.total,
       runningJobs: runningJobsCount,
       scorecards: workspaceScorecardsCount,
       costScenarios: currentCostScenarios.length,
@@ -351,7 +391,7 @@ export default function DashboardPage() {
       currentNiches.length,
       currentAds.length,
       currentExperiments.length,
-      currentJobs.length,
+      currentJobTotals.total,
       runningJobsCount,
       workspaceScorecardsCount,
       currentCostScenarios.length,
@@ -373,7 +413,10 @@ export default function DashboardPage() {
         return;
       }
       try {
-        const response = await fetch(`/api/jobs?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal });
+        const response = await fetch(
+          `/api/jobs?workspaceId=${encodeURIComponent(targetWsId)}&recentFinished=${RECENT_FINISHED_JOBS}`,
+          { signal: controller.signal }
+        );
         if (response.status === 401) {
           if (!controller.signal.aborted) setNeedsLogin(true);
           return;
@@ -382,6 +425,8 @@ export default function DashboardPage() {
         const result = text ? JSON.parse(text) : null;
         if (result?.success && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
           const nextJobs: CollectionJob[] = result.data || [];
+          const nextTotals: JobTotals | null = result.totals ?? null;
+          setJobTotals((prev) => (prev && nextTotals && JSON.stringify(prev) === JSON.stringify(nextTotals) ? prev : nextTotals));
           const nextSig = jobSig(nextJobs);
           setJobs((prev) => {
             const prevWsJobs = prev.filter((job) => job.workspaceId === targetWsId);
@@ -400,7 +445,10 @@ export default function DashboardPage() {
             }
             return nextWorker;
           });
-          const doneCount = nextJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
+          // From totals: the bounded list stops growing, the finished count over the whole history does not.
+          const doneCount = nextTotals
+            ? (nextTotals.byState.succeeded ?? 0) + (nextTotals.byState.partial ?? 0)
+            : nextJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
           const activeCount = nextJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length;
           const now = Date.now();
           const prevSyncedDone = lastSyncedDoneCountRef.current[targetWsId];
@@ -426,6 +474,11 @@ export default function DashboardPage() {
             if (prodsOk && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
               setProducts((prev) => [...prev.filter((p) => p.workspaceId !== targetWsId), ...prodsSettled.value.data]);
               currentProductsCountRef.current = prodsSettled.value.data.length;
+              // Rankings in Reports/Opportunity come from products + scorecards; rebuild them with the fresh catalog.
+              const freshScorecards = scoresOk ? scoresSettled.value.data?.scorecards || [] : null;
+              setRankedCandidates((prev) =>
+                freshScorecards ? rankOpportunityCandidates(prodsSettled.value.data, freshScorecards).allCandidates : prev
+              );
             }
             if (storesOk && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
               setStores((prev) => [...prev.filter((st) => st.workspaceId !== targetWsId), ...storesSettled.value.data]);
@@ -446,9 +499,8 @@ export default function DashboardPage() {
           }
         }
       } catch {
-        if (!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
-          setWorkerHealth((prev) => (prev === null ? prev : null));
-        }
+        // A network blip or a bad response says nothing about the worker: keep the last known status.
+        // Staleness is visible through lastSeenAt; the next successful poll corrects it.
       }
     };
     void poll();
@@ -489,16 +541,17 @@ export default function DashboardPage() {
     throw new Error(apiErrorMessage(res.error));
   };
 
-  const handleUpdateWorkflowState = async (productId: string, newState: ResearchWorkflowState) => {
+  const handleUpdateWorkflowState = async (productId: string, newState: ResearchWorkflowState, decisionReason?: string) => {
     const res = await fetch(`/api/products/${productId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflowState: newState, workspaceId: activeWorkspaceId }),
+      body: JSON.stringify({ workflowState: newState, workspaceId: activeWorkspaceId, ...(decisionReason ? { decisionReason } : {}) }),
     }).then((r) => r.json());
     if(!res.success){const message=apiErrorMessage(res.error);setMutationError(message);if(res.error?.code==='UNAUTHENTICATED')setNeedsLogin(true);throw new Error(message);}
     if (res.success) {
       setProducts((prev) =>
-        prev.map((p) => (p.id === productId ? { ...p, workflowState: newState } : p))
+        // The server returns the product with its decision log entry, so keep its copy.
+        prev.map((p) => (p.id === productId ? { ...p, ...res.data } : p))
       );
     }
   };
@@ -951,6 +1004,17 @@ export default function DashboardPage() {
         <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 font-bold text-lg">!</div>
         <p role="alert" className="text-sm font-semibold text-slate-800">{loadError}</p>
         <button onClick={()=>window.location.reload()} className="crh-btn-primary px-5 py-2.5 text-xs">Thử lại</button>
+        {/* Reload keeps ?workspace=<failing id>; offer the other workspaces so a broken one never locks the user out. */}
+        {workspaces.filter((w)=>w.id!==activeWorkspaceId).length>0&&(
+          <div className="pt-3 border-t border-slate-200 space-y-2">
+            <p className="text-[11px] text-slate-500">Mở workspace khác</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {workspaces.filter((w)=>w.id!==activeWorkspaceId).map((w)=>(
+                <button key={w.id} onClick={()=>{const q=new URLSearchParams(window.location.search);q.set('workspace',w.id);q.delete('productId');window.location.search=q.toString();}} className="crh-btn-secondary px-3 py-1.5 text-xs">{w.name}</button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );
@@ -1142,7 +1206,7 @@ export default function DashboardPage() {
           <span>{workerHealth?.online ? 'Crawler Online' : 'Crawler Sẵn sàng'}</span>
         </span>
         <span className="font-mono text-[10px] text-[var(--crh-ink-muted)] tabular-nums">
-          {runningJobsCount > 0 ? `${runningJobsCount} chạy` : `${currentJobs.length} job`}
+          {runningJobsCount > 0 ? `${runningJobsCount} chạy` : `${currentJobTotals.total} job`}
         </span>
       </button>
 
@@ -1203,8 +1267,10 @@ export default function DashboardPage() {
                 <circle cx="22" cy="10.5" r="2.2" fill="#e55033" stroke="none" />
               </svg>
             </div>
-            <span className="font-bold text-[14px] text-[var(--crh-ink)] tracking-tight truncate">
-              CrawlBot
+            {/* Two-line lockup: the full name does not fit the sidebar on one line without truncating. */}
+            <span className="font-bold text-[14px] leading-[1.15] text-[var(--crh-ink)] tracking-tight">
+              <span className="block">Commerce</span>
+              <span className="block">Research Hub</span>
             </span>
           </div>
 
@@ -1234,7 +1300,7 @@ export default function DashboardPage() {
                       <circle cx="22" cy="10.5" r="2.2" fill="#e24d2e" stroke="none" />
                     </svg>
                   </div>
-                  <span className="font-bold text-sm text-[var(--crh-ink)]">CrawlBot Hub</span>
+                  <span className="font-bold text-sm text-[var(--crh-ink)]">Commerce Research Hub</span>
                 </div>
                 <button
                   type="button"
@@ -1271,13 +1337,14 @@ export default function DashboardPage() {
           onToggleMobileMenu={() => setMobileMenuOpen(!mobileMenuOpen)}
           sectionLabel={activeSection.label}
           tabLabel={activeTabMeta?.label}
-          crawlProgress={{ active: runningJobsCount, total: currentJobs.length, succeeded: succeededJobsCount }}
+          crawlProgress={{ active: runningJobsCount, total: currentJobTotals.total, succeeded: succeededJobsCount }}
           onOpenJobs={() => goToTab('jobs')}
           products={currentProducts}
           stores={currentStores}
           niches={currentNiches}
           ads={currentAds}
           jobs={currentJobs}
+          issueJobsCount={jobSummary.blockedOrFailed}
           workerOnline={!!workerHealth?.online}
           onOpenProduct={(product) => openProductInView(product, 'products')}
           onOpenStore={(store) => {
@@ -1305,6 +1372,7 @@ export default function DashboardPage() {
             </button>
           </div>
         )}
+        {degradedSections.length>0&&<div role="alert" className="mx-4 sm:mx-6 lg:mx-7 mt-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900 shadow-xs"><span>Chưa tải được: {degradedSections.join(', ')}. Các số liệu liên quan đang trống, không phải bằng 0.</span><button onClick={()=>window.location.reload()} className="ml-4 px-2.5 py-1 rounded-lg bg-white border border-amber-200 hover:bg-amber-100 text-amber-900">Tải lại</button></div>}
         {mutationError&&<div role="alert" className="mx-4 sm:mx-6 lg:mx-7 mt-3 flex items-center justify-between rounded-2xl border border-coral-200 bg-coral-50 px-4 py-2.5 text-xs font-semibold text-coral-800 shadow-xs"><span>{mutationError}</span><button onClick={()=>setMutationError('')} aria-label="Đóng thông báo" className="ml-4 px-2 py-0.5 rounded-lg hover:bg-coral-100 text-coral-700">×</button></div>}
 
         {/* Main Content Area */}
@@ -1322,13 +1390,18 @@ export default function DashboardPage() {
               experiments={currentExperiments}
               customNiches={currentNiches}
               jobs={currentJobs}
-              scorecards={scorecards.filter((sc) => sc.workspaceId === activeWorkspaceId)}
+              jobTotals={currentJobTotals}
+              scorecards={currentScorecards}
               costScenarios={currentCostScenarios}
-              isAdmin={canManageCollection}
+              isAdmin={user?.role === 'admin'}
               onNavigate={goToTab}
               onOpenNicheHunter={() => openRadarWithIntent({ openHunter: true })}
               onOpenRadarFiltered={(opts) => openRadarWithIntent(opts)}
               onOpenProduct={(product) => openProductInView(product, 'products')}
+              onOpenOccasion={(occasion) => {
+                setProductsOccasionIntent(occasion);
+                goToTab('products');
+              }}
               onSelectForProfitCalc={(product) => openProductInView(product, 'profit-calc')}
               onLaunchExperiment={(product) => handleLaunchExperiment({ productId: product.id })}
               onStoreCreated={(st) => setStores((prev) => [st, ...prev.filter((x) => x.id !== st.id)])}
@@ -1438,7 +1511,7 @@ export default function DashboardPage() {
             <StoresView
               stores={currentStores}
               workspaceId={activeWorkspaceId}
-              isAdmin={canManageCollection}
+              isAdmin={user?.role === 'admin'}
               defaultMarket={currentWorkspace?.targetMarket || 'US'}
               defaultCurrency={currentWorkspace?.reportingCurrency || 'USD'}
               onAddStore={handleAddStore}
@@ -1465,12 +1538,19 @@ export default function DashboardPage() {
                 if (!res.success) { setMutationError(apiErrorMessage(res.error)); return; }
                 setStores((prev) => prev.map((st) => (st.id === store.id ? res.data : st)));
               }}
+              onToggleArchived={async (store) => {
+                const res = await fetch(`/api/stores/${store.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId: activeWorkspaceId, isArchived: !store.isArchived }) }).then((r) => r.json());
+                if (!res.success) { setMutationError(apiErrorMessage(res.error)); return; }
+                setStores((prev) => prev.map((st) => (st.id === store.id ? res.data : st)));
+              }}
               onCrawlStore={(store) => handleEnqueueJob({ targetUrl: store.url, kind: 'store_check', market: store.targetMarkets?.[0] || currentWorkspace?.targetMarket || 'US', storeId: store.id })}
             />
           )}
 
           {activeTab === 'products' && (
             <ProductsView
+              workspaceId={activeWorkspaceId}
+              customNiches={currentNiches}
               products={currentProducts}
               stores={currentStores}
               ads={currentAds}
@@ -1488,6 +1568,9 @@ export default function DashboardPage() {
               onOpenAds={() => goToTab('ads')}
               focusedProductId={focusedProductId}
               onFocusedProductConsumed={() => setFocusedProductId(null)}
+              hiddenAddOnCount={hiddenAddOnCount}
+              occasionIntent={productsOccasionIntent}
+              onOccasionIntentConsumed={consumeOccasionIntent}
               selectedStoreId={selectedStoreFilter}
               onSelectStoreId={setSelectedStoreFilter}
               onUpdateProduct={async (productId, updates) => {
@@ -1539,12 +1622,11 @@ export default function DashboardPage() {
                 }).then((r) => r.json());
                 if (created?.success && created.data) {
                   setStores((prev) => [created.data, ...prev.filter((x) => x.id !== created.data.id)]);
-                  if (canManageCollection) {
-                    await fetch('/api/system/collection', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ host: cleanDom }),
-                    }).catch(() => {});
+                  // The store is saved either way; the crawl only starts once its domain is allowlisted.
+                  const allow = await ensureCrawlHostAllowed(activeWorkspaceId, cleanDom, user?.role === 'admin');
+                  if (!allow.ok) {
+                    setMutationError(`Đã thêm store ${name}. ${allow.reason}`);
+                    return;
                   }
                   await handleEnqueueJob({
                     targetUrl: url,
@@ -1552,6 +1634,8 @@ export default function DashboardPage() {
                     market: country || currentWorkspace?.targetMarket || 'US',
                     storeId: created.data.id,
                   });
+                } else {
+                  setMutationError(`Không thêm được store ${cleanDom}: ${apiErrorMessage(created?.error)}`);
                 }
               }}
             />
@@ -1618,7 +1702,7 @@ export default function DashboardPage() {
           )}
 
           {activeTab === 'jobs' && (
-            <JobsView workerHealth={workerHealth} jobs={currentJobs} workspaceId={activeWorkspaceId} defaultMarket={currentWorkspace?.targetMarket || 'US'} isAdmin={user?.role === 'admin'} onEnqueueJob={handleEnqueueJob} />
+            <JobsView workerHealth={workerHealth} jobs={currentJobs} jobTotals={currentJobTotals} workspaceId={activeWorkspaceId} defaultMarket={currentWorkspace?.targetMarket || 'US'} isAdmin={user?.role === 'admin'} onEnqueueJob={handleEnqueueJob} />
           )}
 
           {activeTab === 'reports' && (

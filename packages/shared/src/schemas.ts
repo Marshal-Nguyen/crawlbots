@@ -202,6 +202,12 @@ export const ProductObservationSchema = z.object({
   trendingRank: z.number().int().min(1).nullable().optional(),
   rankScope: z.enum([RankScope.SHOP, RankScope.NICHE, RankScope.CATEGORY, RankScope.PLATFORM]).optional(),
   rankSource: z.string().optional(),
+  /** Source of the TR value when R and TR came from different lists. */
+  trendingRankSource: z.string().optional(),
+  /** True when this observation comes from a successful pass of the R list: a null salesRank means the product left it. */
+  salesRankChecked: z.boolean().optional(),
+  /** True when this observation comes from a successful pass of the TR list: a null trendingRank means the product left it. */
+  trendingRankChecked: z.boolean().optional(),
   estimatedDailySales: z.number().finite().min(0).nullable().optional(),
   estimatedMonthlyRevenue: z.number().finite().min(0).nullable().optional(),
   sourceMethod: z.string().optional(),
@@ -224,6 +230,10 @@ export const ProductSchema = z.object({
   canonicalUrl: z.string().optional(),
   sourceId: z.string().optional(),
   sourceUpdatedAt: z.string().optional(),
+  /** Store launch date (Shopify published_at / created_at). `createdAt` is only when we first saw it. */
+  sourcePublishedAt: z.string().optional(),
+  /** Merchant tags as published by the store (occasion, recipient, personalisation hints). */
+  sourceTags: z.array(z.string()).default([]),
   imageUrl: z.string().url().refine(value=>/^https?:\/\//i.test(value),'Chỉ hỗ trợ HTTP/HTTPS').optional(),
   additionalImages: z.array(z.string().url().refine(value=>/^https?:\/\//i.test(value),'Chỉ hỗ trợ HTTP/HTTPS')).default([]),
   market: z.string().default('US'),
@@ -255,6 +265,18 @@ export const ProductSchema = z.object({
     ResearchWorkflowState.PAUSE,
     ResearchWorkflowState.REJECT,
   ]).default(ResearchWorkflowState.DISCOVERED),
+  /** Stage changes with who made them and why, newest last. Written by the server only. */
+  decisionLog: z
+    .array(
+      z.object({
+        at: z.string(),
+        by: z.string(),
+        from: z.string(),
+        to: z.string(),
+        reason: z.string().max(500).optional(),
+      })
+    )
+    .default([]),
   groupId: EntityIdSchema.nullable().optional(),
   isDemo: z.boolean().default(false),
   dataMode: z.enum([
@@ -491,7 +513,8 @@ export const ExperimentSchema = z.object({
   dailyBudget: z.number().min(0).optional(),
   stopLossCPA: z.number().min(0).optional(),
   currency: z.string().default('USD'),
-  targetCPA: z.number().min(0),
+  // A 0 target makes every real CPA a miss, so a target is required to be positive.
+  targetCPA: z.number().positive('CPA mục tiêu phải lớn hơn 0'),
   targetROAS: z.number().min(0).default(2.0),
   currentSpend: z.number().default(0),
   currentOrders: z.number().default(0),

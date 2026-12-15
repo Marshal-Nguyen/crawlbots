@@ -28,6 +28,7 @@ import {
   type TrendPlatformKind,
 } from '@crh/analysis';
 import { ModalDialog } from './ui/Drawer';
+import { useRankThresholds } from '../lib/rank-thresholds';
 import { NicheHunterDrawer, type NicheIngestResult } from './NicheHunterDrawer';
 import {
   Award,
@@ -346,6 +347,11 @@ const RANK_SOURCE_OPTIONS = [
   { value: 'google_trends', label: 'Google Trends / Sheet nội bộ' },
 ];
 
+/** A rank climb in places (old rank − new rank); anything that did not climb sorts last. */
+function climbOf(delta: number | null | undefined): number {
+  return delta != null && delta > 0 ? delta : -Infinity;
+}
+
 export function NicheRadarView({
   workspaceId,
   workspaceName,
@@ -394,8 +400,9 @@ export function NicheRadarView({
     'priority' | 'tr_best' | 'r_best' | 'r_surge_7d' | 'tr_surge_7d' | 'r_surge_14d' | 'ads_desc' | 'ads_longest'
   >('priority');
   const [page, setPage] = useState<number>(1);
-  const [topRankThreshold, setTopRankThreshold] = useState<number>(50);
-  const [topTrendingThreshold, setTopTrendingThreshold] = useState<number>(50);
+  // Shared with Overview and Products so a product carries the same signal on every screen.
+  const { thresholds: rankThresholds, setThresholds: setRankThresholds } = useRankThresholds(workspaceId);
+  const { topRankThreshold, topTrendingThreshold } = rankThresholds;
   const [showGuide, setShowGuide] = useState(false);
   const PAGE_SIZE = 30;
 
@@ -921,12 +928,13 @@ export function NicheRadarView({
           return (a.metrics.trCurrent ?? Infinity) - (b.metrics.trCurrent ?? Infinity) || (a.metrics.rCurrent ?? Infinity) - (b.metrics.rCurrent ?? Infinity);
         case 'r_best':
           return (a.metrics.rCurrent ?? Infinity) - (b.metrics.rCurrent ?? Infinity) || (a.metrics.trCurrent ?? Infinity) - (b.metrics.trCurrent ?? Infinity);
+        // Only a real climb (positive delta) ranks; unchanged (#1→#1) or unknown deltas go last.
         case 'r_surge_7d':
-          return (b.metrics.rDelta7d ?? -Infinity) - (a.metrics.rDelta7d ?? -Infinity);
+          return climbOf(b.metrics.rDelta7d) - climbOf(a.metrics.rDelta7d);
         case 'tr_surge_7d':
-          return (b.metrics.trDelta7d ?? -Infinity) - (a.metrics.trDelta7d ?? -Infinity);
+          return climbOf(b.metrics.trDelta7d) - climbOf(a.metrics.trDelta7d);
         case 'r_surge_14d':
-          return (b.metrics.rDelta14d ?? -Infinity) - (a.metrics.rDelta14d ?? -Infinity);
+          return climbOf(b.metrics.rDelta14d) - climbOf(a.metrics.rDelta14d);
         case 'ads_desc':
           return b.linkedAdsCount + b.linkedExperimentsCount - (a.linkedAdsCount + a.linkedExperimentsCount);
         case 'ads_longest':
@@ -938,6 +946,13 @@ export function NicheRadarView({
     });
     return sorted;
   }, [activeCatalogPool, strictKeywordMatch, selectedNiche, selectedGroup, selectedStoreId, selectedSignal, search, sortBy]);
+
+  const surgeDeltaKey =
+    sortBy === 'r_surge_7d' ? 'rDelta7d' : sortBy === 'tr_surge_7d' ? 'trDelta7d' : sortBy === 'r_surge_14d' ? 'rDelta14d' : null;
+  const climbingCount = useMemo(
+    () => (surgeDeltaKey ? filteredEntries.filter((e) => climbOf(e.metrics[surgeDeltaKey]) > 0).length : 0),
+    [filteredEntries, surgeDeltaKey]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -1316,7 +1331,7 @@ export function NicheRadarView({
             <select
               id="threshold-r-select"
               value={topRankThreshold}
-              onChange={(e) => setTopRankThreshold(Number(e.target.value))}
+              onChange={(e) => setRankThresholds({ topRankThreshold: Number(e.target.value) })}
               className="crh-select py-1 px-2 text-[11px] font-mono"
             >
               {[10, 20, 30, 50, 100, 200].map((n) => (
@@ -1331,7 +1346,7 @@ export function NicheRadarView({
             <select
               id="threshold-tr-select"
               value={topTrendingThreshold}
-              onChange={(e) => setTopTrendingThreshold(Number(e.target.value))}
+              onChange={(e) => setRankThresholds({ topTrendingThreshold: Number(e.target.value) })}
               className="crh-select py-1 px-2 text-[11px] font-mono"
             >
               {[10, 20, 30, 50, 100, 200].map((n) => (
@@ -2341,6 +2356,14 @@ export function NicheRadarView({
                 <option value="ads_longest">Ads chạy lâu nhất (Active Days)</option>
                 <option value="ads_desc">Nhiều Ads &amp; Campaign nhất</option>
               </select>
+              {surgeDeltaKey && (
+                <span
+                  className="text-[11px] text-slate-500"
+                  title="Mức tăng bậc cần ít nhất hai lần quét hạng cách nhau đủ số ngày đã chọn."
+                >
+                  {climbingCount > 0 ? `${climbingCount} SP đang tăng bậc` : 'Chưa có SP tăng bậc trong khoảng này'}
+                </span>
+              )}
             </div>
           </div>
 

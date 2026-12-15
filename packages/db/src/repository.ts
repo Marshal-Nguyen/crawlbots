@@ -24,6 +24,7 @@ import {
   JobState,
   ProductSchema,
   AdSchema,
+  resolveCurrentRank,
 } from '@crh/shared';
 import {
   calculateOpportunityScore,
@@ -94,6 +95,20 @@ export interface ScorecardRecord {
   history: ScorecardVersionEntry[];
 }
 
+/** Google Trends interest over time for one keyword + geo; shared by all workspaces (no workspaceId). */
+export interface TrendSeriesRecord {
+  id: string;
+  keyword: string;
+  geo: string;
+  range: string;
+  points: Array<{ date: string; value: number }>;
+  fetchedAt: string;
+  source: 'serpapi_google_trends';
+}
+
+export const trendSeriesId = (keyword: string, geo: string, range: string) =>
+  `${geo.toUpperCase()}|${range}|${keyword.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+
 export interface CostScenarioRecord {
   id: string;
   workspaceId: string;
@@ -144,6 +159,35 @@ export interface AdVerificationHistoryEntry {
   timestamp: string;
 }
 
+/**
+ * A product's current R/TR under the shared rank standard (`resolveCurrentRank`): newest trusted rank,
+ * or null once a successful pass shows the product left the list. Products without observations keep
+ * their top-level values (manual entry before any snapshot).
+ */
+export function currentRanksOf(product: Pick<Product, 'observations' | 'salesRank' | 'trendingRank'>): { salesRank: number | null; trendingRank: number | null } {
+  if (!product.observations?.length) return { salesRank: product.salesRank ?? null, trendingRank: product.trendingRank ?? null };
+  return {
+    salesRank: resolveCurrentRank(product.observations, 'salesRank').value,
+    trendingRank: resolveCurrentRank(product.observations, 'trendingRank').value,
+  };
+}
+
+const RANK_CHECK_FIELDS = ['trendingRankSource', 'salesRankChecked', 'trendingRankChecked'] as const;
+/** Copies the rank-check fields that are set, so absent ones don't add `undefined` keys to stored JSON. */
+function rankCheckFields(src: Partial<Record<(typeof RANK_CHECK_FIELDS)[number], unknown>>): Partial<ProductObservation> {
+  const out: Record<string, unknown> = {};
+  for (const key of RANK_CHECK_FIELDS) if (src[key] !== undefined && src[key] !== null) out[key] = src[key];
+  return out as Partial<ProductObservation>;
+}
+
+function earliestIso(a?: string, b?: string): string | undefined {
+  const ta = a ? Date.parse(a) : NaN;
+  const tb = b ? Date.parse(b) : NaN;
+  if (!Number.isFinite(ta)) return Number.isFinite(tb) ? b : undefined;
+  if (!Number.isFinite(tb)) return a;
+  return ta <= tb ? a : b;
+}
+
 export interface CrawledProductInput {
   url: string;
   title: string;
@@ -156,11 +200,19 @@ export interface CrawledProductInput {
   imageUrl?: string;
   additionalImages?: string[];
   sourceId?: string;
+  sourceUpdatedAt?: string;
+  sourcePublishedAt?: string;
+  sourceTags?: string[];
   isAvailable?: boolean;
   salesRank?: number | null;
   trendingRank?: number | null;
   rankScope?: 'shop' | 'niche' | 'category' | 'platform';
   rankSource?: string;
+  trendingRankSource?: string;
+  /** Set when the R list was read in full: a null salesRank then means the product is not in it. */
+  salesRankChecked?: boolean;
+  /** Set when the TR list was read in full: a null trendingRank then means the product is not in it. */
+  trendingRankChecked?: boolean;
   variants?: Array<{ title: string; sku?: string; price: number | null; compareAtPrice?: number | null; isAvailable: boolean }>;
 }
 
@@ -170,11 +222,14 @@ export interface RankSnapshotInput {
   trendingRank?: number | null;
   rankScope?: 'shop' | 'niche' | 'category' | 'platform';
   rankSource?: string;
+  trendingRankSource?: string;
+  salesRankChecked?: boolean;
+  trendingRankChecked?: boolean;
   notes?: string;
   dataMode?: ProductObservation['dataMode'];
 }
 
-const REPO_SCHEMA_REV = 'trend-hunter-2026-12-15-v4';
+const REPO_SCHEMA_REV = 'trend-series-2026-12-15-v5';
 
 export class CommerceResearchRepository {
   readonly __repoRev = REPO_SCHEMA_REV;
@@ -190,6 +245,7 @@ export class CommerceResearchRepository {
   private workerHeartbeatAt: string | null = null;
   private scorecards: ScorecardRecord[] = [];
   private costScenarios: CostScenarioRecord[] = [];
+  private trendSeries: TrendSeriesRecord[] = [];
   private adVerificationHistory: Record<string, AdVerificationHistoryEntry[]> = {};
   private collectionAllowedHosts: string[] = [];
   private auditEvents: AuditEvent[] = [];
@@ -558,7 +614,8 @@ export class CommerceResearchRepository {
     workspaceId: string,
     items: Array<{
       product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>;
-      trendingRank: number;
+      /** Null for Trend Hunter items: a position in our own score sort is not a rank. */
+      trendingRank: number | null;
       rankSource: string;
       notes: string;
     }>,
@@ -651,7 +708,7 @@ export class CommerceResearchRepository {
         action: 'BATCH_INGEST_TREND_PRODUCTS',
         entityType: 'product',
         entityId: savedIds[0]!,
-        details: `Lưu lô ${savedIds.length} sản phẩm trend kèm Niche TR#.`,
+        details: `Lưu lô ${savedIds.length} sản phẩm từ Trend Hunter.`,
       });
     }
 
@@ -671,23 +728,30 @@ export class CommerceResearchRepository {
     return true;
   }
 
-  async updateProduct(id: string, updates: Partial<Product>, actor: string = 'Researcher'): Promise<Product | null> {
+  async updateProduct(id: string, updates: Partial<Product>, actor: string = 'Researcher', decisionReason?: string): Promise<Product | null> {
     const idx = this.products.findIndex((p) => p.id === id);
     if (idx === -1) return null;
     const prev = this.products[idx];
+    const now = new Date().toISOString();
+    const stageChanged = !!updates.workflowState && updates.workflowState !== prev.workflowState;
+    const reason = decisionReason?.trim().slice(0, 500) || undefined;
     this.products[idx] = {
       ...prev,
       ...updates,
-      updatedAt: new Date().toISOString(),
+      // The decision log is server-written: callers cannot replace it, only add a stage change to it.
+      decisionLog: stageChanged
+        ? [...(prev.decisionLog || []), { at: now, by: actor, from: prev.workflowState, to: updates.workflowState!, ...(reason ? { reason } : {}) }].slice(-50)
+        : prev.decisionLog || [],
+      updatedAt: now,
     };
-    if (updates.workflowState && updates.workflowState !== prev.workflowState) {
+    if (stageChanged) {
       await this.logAudit({
         workspaceId: prev.workspaceId,
         userName: actor,
         action: 'UPDATE_PRODUCT_WORKFLOW',
         entityType: 'product',
         entityId: prev.id,
-        details: `Chuyển trạng thái sản phẩm "${prev.title}" từ [${prev.workflowState}] sang [${updates.workflowState}]`,
+        details: `Chuyển trạng thái sản phẩm "${prev.title}" từ [${prev.workflowState}] sang [${updates.workflowState}]${reason ? ` — lý do: ${reason}` : ''}`,
       });
     }
     return this.products[idx];
@@ -728,6 +792,7 @@ export class CommerceResearchRepository {
       trendingRank: obs.trendingRank ?? null,
       rankScope: obs.rankScope,
       rankSource: obs.rankSource,
+      ...rankCheckFields(obs),
       estimatedDailySales: obs.estimatedDailySales ?? null,
       estimatedMonthlyRevenue: obs.estimatedMonthlyRevenue ?? null,
       sourceMethod: obs.sourceMethod || 'manual',
@@ -740,8 +805,7 @@ export class CommerceResearchRepository {
     const sortedObs = [newObs, ...existingObs].sort(
       (a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)
     );
-    const latestR = sortedObs.find((o) => o.salesRank != null)?.salesRank ?? this.products[idx].salesRank ?? null;
-    const latestTR = sortedObs.find((o) => o.trendingRank != null)?.trendingRank ?? this.products[idx].trendingRank ?? null;
+    const { salesRank: latestR, trendingRank: latestTR } = currentRanksOf({ ...this.products[idx], observations: sortedObs });
     this.products[idx] = {
       ...this.products[idx],
       salePrice: sortedObs[0]?.salePrice ?? newObs.salePrice,
@@ -796,6 +860,7 @@ export class CommerceResearchRepository {
           trendingRank: snap.trendingRank != null ? snap.trendingRank : prev.trendingRank ?? null,
           rankScope: snap.rankScope || prev.rankScope || 'shop',
           rankSource: snap.rankSource || prev.rankSource || 'manual',
+          ...rankCheckFields(snap),
           notes: snap.notes || prev.notes,
           recordedBy,
         };
@@ -820,6 +885,7 @@ export class CommerceResearchRepository {
           trendingRank: snap.trendingRank ?? null,
           rankScope: snap.rankScope || 'shop',
           rankSource: snap.rankSource || 'manual',
+          ...rankCheckFields(snap),
           sourceMethod: 'rank_snapshot',
           dataMode: snap.dataMode || DataMode.USER_ENTERED,
           recordedBy,
@@ -829,8 +895,7 @@ export class CommerceResearchRepository {
     }
 
     existingObs.sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
-    const latestR = existingObs.find((o) => o.salesRank != null)?.salesRank ?? product.salesRank ?? null;
-    const latestTR = existingObs.find((o) => o.trendingRank != null)?.trendingRank ?? product.trendingRank ?? null;
+    const { salesRank: latestR, trendingRank: latestTR } = currentRanksOf({ ...product, observations: existingObs });
 
     this.products[idx] = {
       ...product,
@@ -894,6 +959,7 @@ export class CommerceResearchRepository {
             trendingRank: snap.trendingRank !== undefined ? snap.trendingRank : prev.trendingRank ?? null,
             rankScope: snap.rankScope || prev.rankScope || 'shop',
             rankSource: snap.rankSource || prev.rankSource || 'shopify_rank_pulse',
+            ...rankCheckFields(snap),
             notes: snap.notes || prev.notes,
             recordedBy,
           };
@@ -918,6 +984,7 @@ export class CommerceResearchRepository {
             trendingRank: snap.trendingRank ?? null,
             rankScope: snap.rankScope || 'shop',
             rankSource: snap.rankSource || 'shopify_rank_pulse',
+            ...rankCheckFields(snap),
             sourceMethod: 'rank_snapshot',
             dataMode: snap.dataMode || DataMode.OBSERVED,
             recordedBy,
@@ -928,8 +995,7 @@ export class CommerceResearchRepository {
 
       if (!touched) continue;
       existingObs.sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
-      const latestR = existingObs.find((o) => o.salesRank != null)?.salesRank ?? product.salesRank ?? null;
-      const latestTR = existingObs.find((o) => o.trendingRank != null)?.trendingRank ?? product.trendingRank ?? null;
+      const { salesRank: latestR, trendingRank: latestTR } = currentRanksOf({ ...product, observations: existingObs });
       this.products[idx] = {
         ...product,
         salesRank: latestR,
@@ -1240,6 +1306,18 @@ export class CommerceResearchRepository {
     return record;
   }
 
+  // Google Trends series cache (global, keyed by trendSeriesId)
+  async getTrendSeries(id: string): Promise<TrendSeriesRecord | null> {
+    return this.trendSeries.find((r) => r.id === id) ?? null;
+  }
+
+  async saveTrendSeries(record: TrendSeriesRecord): Promise<TrendSeriesRecord> {
+    const idx = this.trendSeries.findIndex((r) => r.id === record.id);
+    if (idx === -1) this.trendSeries.push(record);
+    else this.trendSeries[idx] = record;
+    return record;
+  }
+
   // Cost Scenarios (Unit Economics)
   async getCostScenarios(workspaceId?: string): Promise<CostScenarioRecord[]> {
     if (!workspaceId) return [...this.costScenarios];
@@ -1484,9 +1562,13 @@ export class CommerceResearchRepository {
     const variants = (item.variants || []).slice(0, 100).map((v) => ({ title: v.title, sku: v.sku, salePrice: v.price ?? null, originalPrice: v.compareAtPrice ?? null, currency, isAvailable: v.isAvailable }));
     if (existing) {
       const latest = existing.observations?.[0];
+      // A rank pass that read the list in full also proves absence (null); otherwise only a found rank is news.
+      const currentRank = currentRanksOf(existing);
+      const nextR = item.salesRankChecked ? item.salesRank ?? null : item.salesRank ?? undefined;
+      const nextTR = item.trendingRankChecked ? item.trendingRank ?? null : item.trendingRank ?? undefined;
       const rankChanged =
-        (item.salesRank != null && (latest?.salesRank ?? null) !== item.salesRank) ||
-        (item.trendingRank != null && (latest?.trendingRank ?? null) !== item.trendingRank);
+        (nextR !== undefined && nextR !== currentRank.salesRank) ||
+        (nextTR !== undefined && nextTR !== currentRank.trendingRank);
       const changed =
         !latest ||
         latest.salePrice !== item.salePrice ||
@@ -1505,6 +1587,7 @@ export class CommerceResearchRepository {
             trendingRank: item.trendingRank ?? null,
             rankScope: item.rankScope,
             rankSource: item.rankSource,
+            ...rankCheckFields(item),
             sourceUrl: item.url,
             collectionMethod: 'connector',
             sourceMethod: 'connector',
@@ -1526,9 +1609,12 @@ export class CommerceResearchRepository {
         imageUrl: current.imageUrl || item.imageUrl,
         additionalImages: current.additionalImages?.length ? current.additionalImages : item.additionalImages || [],
         variants: variants.length ? variants : current.variants,
-        salesRank: item.salesRank ?? current.salesRank ?? null,
-        trendingRank: item.trendingRank ?? current.trendingRank ?? null,
+        ...currentRanksOf(current),
         sourceId: current.sourceId || item.sourceId,
+        sourceUpdatedAt: item.sourceUpdatedAt || current.sourceUpdatedAt,
+        // Keep the earliest launch date seen: a republish must not make an old product look new.
+        sourcePublishedAt: earliestIso(current.sourcePublishedAt, item.sourcePublishedAt),
+        sourceTags: item.sourceTags?.length ? item.sourceTags : current.sourceTags || [],
         storeId: current.storeId || store?.id,
         storeName: current.storeName || store?.name,
         updatedAt: new Date().toISOString(),
@@ -1547,6 +1633,9 @@ export class CommerceResearchRepository {
       url: item.url,
       canonicalUrl: item.url,
       sourceId: item.sourceId,
+      sourceUpdatedAt: item.sourceUpdatedAt,
+      sourcePublishedAt: item.sourcePublishedAt,
+      sourceTags: item.sourceTags || [],
       imageUrl: item.imageUrl,
       additionalImages: item.additionalImages || [],
       market: job.market,
@@ -1567,6 +1656,7 @@ export class CommerceResearchRepository {
       trendingRank: item.trendingRank ?? null,
       rankScope: item.rankScope,
       rankSource: item.rankSource,
+      ...rankCheckFields(item),
       notes: 'Crawl tự động: lần thu thập đầu tiên.',
     });
     return { product, outcome: 'created' };
@@ -1855,7 +1945,7 @@ export class CommerceResearchRepository {
 }
 
 // Runtime never seeds research data. Fixtures must be requested explicitly by tests.
-const REPO_API_METHODS = ['updateWorkspace', 'deleteWorkspace', 'requeueIncompleteJobs', 'createJobsBatch', 'upsertTrendProductsBatch', 'upsertObservedAd', 'upsertObservedAdsBatch', 'deleteAd', 'deleteExperiment', 'recordRankSnapshots', 'recordRankSnapshotsBatch', 'getNiches', 'createNiche', 'updateNiche', 'deleteNiche'] as const;
+const REPO_API_METHODS = ['updateWorkspace', 'deleteWorkspace', 'requeueIncompleteJobs', 'createJobsBatch', 'upsertTrendProductsBatch', 'upsertObservedAd', 'upsertObservedAdsBatch', 'deleteAd', 'deleteExperiment', 'recordRankSnapshots', 'recordRankSnapshotsBatch', 'getNiches', 'createNiche', 'updateNiche', 'deleteNiche', 'getTrendSeries', 'saveTrendSeries'] as const;
 const globalForDb = globalThis as unknown as { crhProductionRepository?: CommerceResearchRepository };
 const cachedRepo = globalForDb.crhProductionRepository;
 const isCachedRepoFresh =

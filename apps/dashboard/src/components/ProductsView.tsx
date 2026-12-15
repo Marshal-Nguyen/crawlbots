@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Ad,
   Experiment,
+  NicheDefinition,
   Product,
   Store,
   ResearchWorkflowState,
@@ -14,16 +15,28 @@ import {
   getMarketDisplay,
   getMarketInfo,
 } from '@crh/shared';
-import { classifyProductGroup, classifyProductNiche, extractDualRankMetrics } from '@crh/analysis';
+import {
+  classifyProductGroup,
+  classifyProductNiche,
+  extractDualRankMetrics,
+  computeProductFacets,
+  OCCASION_LABELS,
+  RECIPIENT_LABELS,
+  type OccasionId,
+  type RecipientId,
+} from '@crh/analysis';
 import { buildStoreCatalogSummaries, type StoreCatalogSummary } from '../lib/store-catalog';
+import { useRankThresholds } from '../lib/rank-thresholds';
 import { SignalBadge } from './NicheRadarView';
 import {
+  generateCsv,
   generateGoogleTransparencyUrl,
   generateGoogleTrendsUrl,
   generateMetaAdLibraryUrl,
   generateTikTokCreativeCenterUrl,
 } from '@crh/connectors';
 import { SlideOverDrawer, ModalDialog } from './ui/Drawer';
+import { TrendSeasonalityPanel } from './TrendSeasonalityPanel';
 import {
   Search,
   ExternalLink,
@@ -53,9 +66,17 @@ import {
   FlaskConical,
   Sparkles,
   TrendingUp,
+  Download,
+  Gift,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface ProductsViewProps {
+  /** Scopes the shared R/TR thresholds (same signal as Overview and Radar). */
+  workspaceId?: string;
+  /** Custom niches, so products get the same niche label as in Radar. */
+  customNiches?: NicheDefinition[];
   products: Product[];
   stores: Store[];
   ads?: Ad[];
@@ -63,7 +84,7 @@ interface ProductsViewProps {
   defaultMarket?: string;
   defaultCurrency?: string;
   onAddProduct: (product: any) => Promise<Product | void>;
-  onUpdateWorkflowState: (productId: string, newState: ResearchWorkflowState) => Promise<void>;
+  onUpdateWorkflowState: (productId: string, newState: ResearchWorkflowState, decisionReason?: string) => Promise<void>;
   onAddObservation: (productId: string, obs: any) => Promise<Product | null>;
   onSelectForProfitCalc: (product: Product) => void;
   onSelectForScoring: (product: Product) => void;
@@ -77,7 +98,27 @@ interface ProductsViewProps {
   onFocusedProductConsumed?: () => void;
   selectedStoreId?: string;
   onSelectStoreId?: (storeId: string) => void;
+  /** Add-on / service listings removed upstream (shipping protection, gift wrap…), shown as a note. */
+  hiddenAddOnCount?: number;
+  /** One-shot occasion filter requested by another screen (e.g. Overview "Dịp sắp tới"). */
+  occasionIntent?: OccasionId | null;
+  onOccasionIntentConsumed?: () => void;
 }
+
+/** Shortlist = the team has moved the product past discovery and has not rejected it (same rule as Compare). */
+const isShortlisted = (p: Product) =>
+  !!p.workflowState && p.workflowState !== ResearchWorkflowState.DISCOVERED && p.workflowState !== ResearchWorkflowState.REJECT;
+
+type SortKey =
+  | 'newest'
+  | 'launch_newest'
+  | 'tr_best'
+  | 'r_best'
+  | 'price_asc'
+  | 'price_desc'
+  | 'discount_desc'
+  | 'variants_desc'
+  | 'title_asc';
 
 const PAGE_SIZE = 48;
 const STORE_PREVIEW_COUNT = 8;
@@ -88,6 +129,8 @@ function formatPrice(amount: number, currency?: string) {
 }
 
 export function ProductsView({
+  workspaceId = '',
+  customNiches = [],
   products,
   stores,
   ads = [],
@@ -109,6 +152,9 @@ export function ProductsView({
   onFocusedProductConsumed,
   selectedStoreId,
   onSelectStoreId,
+  hiddenAddOnCount = 0,
+  occasionIntent,
+  onOccasionIntentConsumed,
 }: ProductsViewProps) {
   // Filtering & Exploration State
   const [search, setSearch] = useState('');
@@ -123,12 +169,19 @@ export function ProductsView({
   const [selectedState, setSelectedState] = useState('ALL');
   const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [onlyWithVariants, setOnlyWithVariants] = useState(false);
+  const [selectedOccasion, setSelectedOccasion] = useState<'ALL' | OccasionId>('ALL');
+  const [selectedRecipient, setSelectedRecipient] = useState<'ALL' | RecipientId>('ALL');
+  const [onlyPersonalised, setOnlyPersonalised] = useState(false);
+  const [onlyRanked, setOnlyRanked] = useState(false);
+  const [onlyShortlist, setOnlyShortlist] = useState(false);
+  const [priceMin, setPriceMin] = useState('');
+  const [priceMax, setPriceMax] = useState('');
 
   // View & Pagination State
   const [viewMode, setViewMode] = useState<'grid' | 'table' | 'by_store'>('grid');
   const [collapsedStores, setCollapsedStores] = useState<Record<string, boolean>>({});
   const [expandedStoreLimits, setExpandedStoreLimits] = useState<Record<string, number>>({});
-  const [sortBy, setSortBy] = useState<'newest' | 'tr_best' | 'r_best' | 'price_asc' | 'price_desc' | 'discount_desc' | 'variants_desc' | 'title_asc'>('newest');
+  const [sortBy, setSortBy] = useState<SortKey>('newest');
   const [page, setPage] = useState(1);
 
   // Compare Selection
@@ -136,6 +189,7 @@ export function ProductsView({
 
   // Inspector Drawer State
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [decisionReason, setDecisionReason] = useState('');
   const [inspectorTab, setInspectorTab] = useState<'overview' | 'variants' | 'history' | 'ads' | 'edit'>('overview');
   const [activeImage, setActiveImage] = useState<string>('');
   const [detailMessage, setDetailMessage] = useState('');
@@ -195,6 +249,7 @@ export function ProductsView({
     if (!detailProduct) return;
     setActiveImage(detailProduct.imageUrl || detailProduct.additionalImages?.[0] || '');
     setDetailMessage('');
+    setDecisionReason('');
     setEditForm({
       title: detailProduct.title || '',
       brand: detailProduct.brand || '',
@@ -212,10 +267,17 @@ export function ProductsView({
     });
   }, [detailProduct?.id]);
 
+  // Apply an occasion filter requested by another screen, then hand it back
+  useEffect(() => {
+    if (!occasionIntent) return;
+    setSelectedOccasion(occasionIntent);
+    onOccasionIntentConsumed?.();
+  }, [occasionIntent, onOccasionIntentConsumed]);
+
   // Reset pagination whenever filters change
   useEffect(() => {
     setPage(1);
-  }, [search, selectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, sortBy]);
+  }, [search, selectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, priceMin, priceMax, sortBy]);
 
   const storeNameMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -230,6 +292,7 @@ export function ProductsView({
       : 0;
 
   const storeById = useMemo(() => new Map(stores.map((s) => [s.id, s])), [stores]);
+  const { thresholds: rankThresholds } = useRankThresholds(workspaceId);
 
   // Enrich with computed group, niche and dual-rank metrics once per product list change
   const enriched = useMemo(
@@ -240,14 +303,16 @@ export function ProductsView({
           product: p,
           storeKey: st ? st.id : 'NONE',
           group: classifyProductGroup(p.title, p.category),
-          niche: classifyProductNiche(p, st),
-          rankMetrics: extractDualRankMetrics(p),
+          niche: classifyProductNiche(p, st, customNiches),
+          rankMetrics: extractDualRankMetrics(p, { thresholds: rankThresholds }),
+          facets: computeProductFacets(p),
           discount: discountOf(p),
           store: storeName(p),
           updatedTs: Date.parse(p.observations?.[0]?.observedAt || p.updatedAt || '') || 0,
+          launchTs: Date.parse(p.sourcePublishedAt || '') || 0,
         };
       }),
-    [products, storeById, storeNameMap]
+    [products, storeById, storeNameMap, customNiches, rankThresholds]
   );
 
   // Precomputed per-store KPIs in a single O(N) pass (company store first, then by SKU count)
@@ -295,16 +360,40 @@ export function ProductsView({
     return { total: baseTotal, groups: sortedGroups };
   }, [enriched, effectiveSelectedStore, selectedMarket]);
 
+  // Occasion / recipient counts in the same Store + Market scope, so the selects only offer what exists
+  const facetCounts = useMemo(() => {
+    const occasions = new Map<OccasionId, number>();
+    const recipients = new Map<RecipientId, number>();
+    for (const item of enriched) {
+      if (effectiveSelectedStore !== 'ALL' && item.storeKey !== effectiveSelectedStore) continue;
+      if (selectedMarket !== 'ALL' && item.product.market !== selectedMarket) continue;
+      for (const o of item.facets.occasions) occasions.set(o, (occasions.get(o) || 0) + 1);
+      for (const r of item.facets.recipients) recipients.set(r, (recipients.get(r) || 0) + 1);
+    }
+    const byCount = <K,>(m: Map<K, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
+    return { occasions: byCount(occasions), recipients: byCount(recipients) };
+  }, [enriched, effectiveSelectedStore, selectedMarket]);
+
   // Filtered & sorted list
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = enriched.filter(({ product: p, storeKey, group, discount, store }) => {
+    const min = priceMin.trim() === '' ? null : Number(priceMin);
+    const max = priceMax.trim() === '' ? null : Number(priceMax);
+    const list = enriched.filter(({ product: p, storeKey, group, discount, store, facets, rankMetrics }) => {
       if (effectiveSelectedStore !== 'ALL' && storeKey !== effectiveSelectedStore) return false;
       if (selectedGroup !== 'ALL' && group !== selectedGroup) return false;
       if (selectedMarket !== 'ALL' && p.market !== selectedMarket) return false;
       if (selectedState !== 'ALL' && p.workflowState !== selectedState) return false;
       if (onlyDiscounted && discount <= 0) return false;
       if (onlyWithVariants && (p.variants?.length || 0) === 0) return false;
+      if (selectedOccasion !== 'ALL' && !facets.occasions.includes(selectedOccasion)) return false;
+      if (selectedRecipient !== 'ALL' && !facets.recipients.includes(selectedRecipient)) return false;
+      if (onlyPersonalised && !facets.personalised) return false;
+      if (onlyRanked && rankMetrics.rCurrent === null && rankMetrics.trCurrent === null) return false;
+      if (onlyShortlist && !isShortlisted(p)) return false;
+      // A price bound excludes products without a known price: "under $30" must not include unknowns.
+      if (min !== null && Number.isFinite(min) && !(p.salePrice != null && p.salePrice >= min)) return false;
+      if (max !== null && Number.isFinite(max) && !(p.salePrice != null && p.salePrice <= max)) return false;
       if (q) {
         const match =
           p.title.toLowerCase().includes(q) ||
@@ -333,13 +422,16 @@ export function ProductsView({
           return (b.product.variants?.length || 0) - (a.product.variants?.length || 0);
         case 'title_asc':
           return a.product.title.localeCompare(b.product.title, 'vi');
+        case 'launch_newest':
+          // Products without a store launch date go last instead of floating to the top.
+          return (b.launchTs || -Infinity) - (a.launchTs || -Infinity) || b.updatedTs - a.updatedTs;
         case 'newest':
         default:
           return b.updatedTs - a.updatedTs;
       }
     });
     return list;
-  }, [enriched, search, effectiveSelectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, sortBy]);
+  }, [enriched, search, effectiveSelectedStore, selectedGroup, selectedMarket, selectedState, onlyDiscounted, onlyWithVariants, selectedOccasion, selectedRecipient, onlyPersonalised, onlyRanked, onlyShortlist, priceMin, priceMax, sortBy]);
 
   // Grouped filtered items per store for "Theo Store" mode (preserving store ordering)
   const groupedByStore = useMemo(() => {
@@ -494,7 +586,14 @@ export function ProductsView({
     selectedMarket !== 'ALL' ||
     selectedState !== 'ALL' ||
     onlyDiscounted ||
-    onlyWithVariants;
+    onlyWithVariants ||
+    selectedOccasion !== 'ALL' ||
+    selectedRecipient !== 'ALL' ||
+    onlyPersonalised ||
+    onlyRanked ||
+    onlyShortlist ||
+    priceMin !== '' ||
+    priceMax !== '';
 
   const resetFilters = () => {
     setSearch('');
@@ -504,6 +603,108 @@ export function ProductsView({
     setSelectedState('ALL');
     setOnlyDiscounted(false);
     setOnlyWithVariants(false);
+    setSelectedOccasion('ALL');
+    setSelectedRecipient('ALL');
+    setOnlyPersonalised(false);
+    setOnlyRanked(false);
+    setOnlyShortlist(false);
+    setPriceMin('');
+    setPriceMax('');
+  };
+
+  const exportFilteredCsv = () => {
+    const rows = filtered.map(({ product: p, group, store, facets, rankMetrics }) => ({
+      title: p.title,
+      store,
+      group,
+      occasions: facets.occasions.map((o) => OCCASION_LABELS[o]).join('; '),
+      recipients: facets.recipients.map((r) => RECIPIENT_LABELS[r]).join('; '),
+      personalised: facets.personalised ? 'Có' : '',
+      market: p.market,
+      currency: p.currency,
+      salePrice: p.salePrice ?? '',
+      originalPrice: p.originalPrice ?? '',
+      r: rankMetrics.rCurrent ?? '',
+      tr: rankMetrics.trCurrent ?? '',
+      launchedAt: p.sourcePublishedAt ? p.sourcePublishedAt.slice(0, 10) : '',
+      workflowState: WORKFLOW_STATE_LABELS[p.workflowState] || p.workflowState || '',
+      url: p.url || '',
+    }));
+    const csv = generateCsv(rows, [
+      { key: 'title', label: 'Tên sản phẩm' },
+      { key: 'store', label: 'Store' },
+      { key: 'group', label: 'Nhóm' },
+      { key: 'occasions', label: 'Dịp' },
+      { key: 'recipients', label: 'Người nhận' },
+      { key: 'personalised', label: 'Cá nhân hoá' },
+      { key: 'market', label: 'Thị trường' },
+      { key: 'currency', label: 'Tiền tệ' },
+      { key: 'salePrice', label: 'Giá bán' },
+      { key: 'originalPrice', label: 'Giá gốc' },
+      { key: 'r', label: 'R' },
+      { key: 'tr', label: 'TR' },
+      { key: 'launchedAt', label: 'Ngày đăng trên store' },
+      { key: 'workflowState', label: 'Giai đoạn' },
+      { key: 'url', label: 'URL' },
+    ]);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = `san-pham-dang-loc-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(href);
+  };
+
+  const toggleShortlist = (p: Product) =>
+    onUpdateWorkflowState(
+      p.id,
+      isShortlisted(p) ? ResearchWorkflowState.DISCOVERED : ResearchWorkflowState.RESEARCHING
+    );
+
+  const renderShortlistStar = (p: Product, size: 'sm' | 'md' = 'sm') => {
+    const on = isShortlisted(p);
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          void toggleShortlist(p);
+        }}
+        aria-pressed={on}
+        aria-label={on ? `Bỏ ${p.title} khỏi shortlist` : `Thêm ${p.title} vào shortlist`}
+        title={on ? 'Bỏ khỏi shortlist (về Khám phá mới)' : 'Thêm vào shortlist (chuyển sang Đang nghiên cứu)'}
+        className={`inline-flex items-center justify-center rounded-full transition-colors ${
+          size === 'md' ? 'w-8 h-8' : 'w-7 h-7'
+        } ${on ? 'bg-amber-50 text-amber-500 hover:bg-amber-100' : 'bg-white/90 text-slate-400 hover:text-amber-500 hover:bg-white'}`}
+      >
+        <Star className={size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5'} fill={on ? 'currentColor' : 'none'} aria-hidden />
+      </button>
+    );
+  };
+
+  const headerSort = (label: string, asc: SortKey | null, desc: SortKey | null, align: 'left' | 'right' | 'center') => {
+    const active = sortBy === asc || sortBy === desc;
+    const next = sortBy === desc && asc ? asc : desc || asc!;
+    return (
+      <th
+        className={`p-3 text-${align} font-bold uppercase tracking-wider text-[10px]`}
+        aria-sort={!active ? 'none' : sortBy === asc ? 'ascending' : 'descending'}
+      >
+        <button
+          type="button"
+          onClick={() => setSortBy(next)}
+          className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-slate-900 ${active ? 'text-slate-900' : ''}`}
+        >
+          {label}
+          {active ? (
+            sortBy === asc ? <ArrowUp className="w-3 h-3" aria-hidden /> : <ArrowDown className="w-3 h-3" aria-hidden />
+          ) : (
+            <ArrowUpDown className="w-3 h-3 opacity-40" aria-hidden />
+          )}
+        </button>
+      </th>
+    );
   };
 
   const renderProductCard = (
@@ -574,6 +775,15 @@ export function ProductsView({
           >
             {isChecked ? <Check className="w-3.5 h-3.5" /> : <GitCompare className="w-3.5 h-3.5" />}
           </button>
+
+          {/* Bottom-right Shortlist Star (always shown once shortlisted) */}
+          <div
+            className={`absolute bottom-2.5 right-2.5 ${
+              isShortlisted(product) ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+            }`}
+          >
+            {renderShortlistStar(product)}
+          </div>
 
           {/* Bottom-left Variant Pill */}
           {variantCount > 0 && (
@@ -881,6 +1091,7 @@ export function ProductsView({
                 className="crh-select pl-8 pr-3 py-2"
               >
                 <option value="newest">Mới cập nhật nhất</option>
+                <option value="launch_newest">Mới đăng trên store</option>
                 <option value="tr_best">Trending Rank (TR thấp nhất)</option>
                 <option value="r_best">Rank bán (R thấp nhất)</option>
                 <option value="price_asc">Giá thấp → cao</option>
@@ -1024,6 +1235,97 @@ export function ProductsView({
                   </option>
                 ))}
               </select>
+              <select
+                aria-label="Lọc theo dịp"
+                value={selectedOccasion}
+                onChange={(e) => setSelectedOccasion(e.target.value as 'ALL' | OccasionId)}
+                className={`max-w-[170px] truncate rounded-full border px-2.5 py-1 text-[11px] font-semibold focus:outline-none focus:border-coral-500 ${
+                  selectedOccasion !== 'ALL' ? 'bg-cerulean-50 border-cerulean-300 text-cerulean-700' : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <option value="ALL">Mọi dịp</option>
+                {selectedOccasion !== 'ALL' && !facetCounts.occasions.some(([o]) => o === selectedOccasion) && (
+                  <option value={selectedOccasion}>{OCCASION_LABELS[selectedOccasion]} (0)</option>
+                )}
+                {facetCounts.occasions.map(([o, n]) => (
+                  <option key={o} value={o}>
+                    {OCCASION_LABELS[o]} ({n.toLocaleString('en-US')})
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Lọc theo người nhận"
+                value={selectedRecipient}
+                onChange={(e) => setSelectedRecipient(e.target.value as 'ALL' | RecipientId)}
+                className={`max-w-[170px] truncate rounded-full border px-2.5 py-1 text-[11px] font-semibold focus:outline-none focus:border-coral-500 ${
+                  selectedRecipient !== 'ALL' ? 'bg-cerulean-50 border-cerulean-300 text-cerulean-700' : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <option value="ALL">Mọi người nhận</option>
+                {facetCounts.recipients.map(([r, n]) => (
+                  <option key={r} value={r}>
+                    {RECIPIENT_LABELS[r]} ({n.toLocaleString('en-US')})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setOnlyPersonalised((v) => !v)}
+                aria-pressed={onlyPersonalised}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
+                  onlyPersonalised ? 'bg-cerulean-50 border-cerulean-300 text-cerulean-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Gift className="w-3 h-3" aria-hidden />
+                Cá nhân hoá
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyRanked((v) => !v)}
+                aria-pressed={onlyRanked}
+                title="Chỉ sản phẩm có R hoặc TR từ nguồn tin cậy"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
+                  onlyRanked ? 'bg-cerulean-50 border-cerulean-300 text-cerulean-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <TrendingUp className="w-3 h-3" aria-hidden />
+                Có R/TR
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyShortlist((v) => !v)}
+                aria-pressed={onlyShortlist}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
+                  onlyShortlist ? 'bg-amber-50 border-amber-300 text-amber-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Star className="w-3 h-3" fill={onlyShortlist ? 'currentColor' : 'none'} aria-hidden />
+                Shortlist
+              </button>
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                Giá
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  value={priceMin}
+                  onChange={(e) => setPriceMin(e.target.value)}
+                  placeholder="từ"
+                  aria-label="Giá tối thiểu"
+                  className="w-12 bg-transparent font-mono text-slate-800 focus:outline-none"
+                />
+                –
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  value={priceMax}
+                  onChange={(e) => setPriceMax(e.target.value)}
+                  placeholder="đến"
+                  aria-label="Giá tối đa"
+                  className="w-12 bg-transparent font-mono text-slate-800 focus:outline-none"
+                />
+              </span>
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -1056,8 +1358,25 @@ export function ProductsView({
                   {filtered.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)}
                 </strong>{' '}
                 trong <strong className="font-mono text-slate-900">{filtered.length.toLocaleString('en-US')}</strong> sản phẩm
-                <span className="hidden sm:inline text-slate-400"> · Bấm vào bất kỳ sản phẩm nào để mở bảng chi tiết bên phải</span>
               </>
+            )}
+            {hiddenAddOnCount > 0 && (
+              <span
+                className="text-slate-400"
+                title="Listing phụ kiện/dịch vụ (bảo hiểm vận chuyển, gói quà, phí tuỳ chọn…) không phải sản phẩm nghiên cứu"
+              >
+                {' '}· đã ẩn {hiddenAddOnCount.toLocaleString('en-US')} phụ kiện/dịch vụ
+              </span>
+            )}
+            {filtered.length > 0 && (
+              <button
+                type="button"
+                onClick={exportFilteredCsv}
+                className="ml-2 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                <Download className="w-3 h-3" aria-hidden />
+                Xuất CSV ({filtered.length.toLocaleString('en-US')})
+              </button>
             )}
           </div>
 
@@ -1287,14 +1606,20 @@ export function ProductsView({
                   <th className="p-3 w-14">
                     <span className="sr-only">Ảnh</span>
                   </th>
-                  <th className="p-3 text-left font-bold uppercase tracking-wider text-[10px]">Sản phẩm</th>
+                  {headerSort('Sản phẩm', 'title_asc', null, 'left')}
                   <th className="p-3 text-left font-bold uppercase tracking-wider text-[10px]">Store</th>
                   <th className="p-3 text-left font-bold uppercase tracking-wider text-[10px]">Nhóm</th>
-                  <th className="p-3 text-center font-bold uppercase tracking-wider text-[10px]">R / TR</th>
-                  <th className="p-3 text-right font-bold uppercase tracking-wider text-[10px]">Giá bán</th>
+                  <th className="p-3 text-center font-bold uppercase tracking-wider text-[10px]">
+                    <span className="inline-flex items-center gap-2">
+                      <button type="button" onClick={() => setSortBy('r_best')} className={`uppercase hover:text-slate-900 ${sortBy === 'r_best' ? 'text-slate-900 underline' : ''}`} aria-pressed={sortBy === 'r_best'}>R</button>
+                      /
+                      <button type="button" onClick={() => setSortBy('tr_best')} className={`uppercase hover:text-slate-900 ${sortBy === 'tr_best' ? 'text-slate-900 underline' : ''}`} aria-pressed={sortBy === 'tr_best'}>TR</button>
+                    </span>
+                  </th>
+                  {headerSort('Giá bán', 'price_asc', 'price_desc', 'right')}
                   <th className="p-3 text-right font-bold uppercase tracking-wider text-[10px]">Giá gốc</th>
-                  <th className="p-3 text-right font-bold uppercase tracking-wider text-[10px]">Biến thể</th>
-                  <th className="p-3 text-right font-bold uppercase tracking-wider text-[10px]">Cập nhật</th>
+                  {headerSort('Biến thể', null, 'variants_desc', 'right')}
+                  {headerSort('Cập nhật', null, 'newest', 'right')}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1334,8 +1659,11 @@ export function ProductsView({
                         )}
                       </td>
                       <td className="p-3 max-w-sm">
-                        <div className="font-bold text-slate-900 hover:text-coral-600 line-clamp-1">
-                          {product.title}
+                        <div className="flex items-center gap-1.5">
+                          {renderShortlistStar(product)}
+                          <div className="font-bold text-slate-900 hover:text-coral-600 line-clamp-1">
+                            {product.title}
+                          </div>
                         </div>
                         <a
                           href={product.url}
@@ -1669,9 +1997,17 @@ export function ProductsView({
                   </div>
                 )}
 
-                {/* Workflow Stage Selector */}
+                {/* Workflow Stage Selector + decision log */}
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-slate-700">Giai đoạn nghiên cứu</div>
+                  <input
+                    value={decisionReason}
+                    onChange={(e) => setDecisionReason(e.target.value)}
+                    maxLength={500}
+                    aria-label="Lý do chuyển giai đoạn"
+                    placeholder="Lý do (tuỳ chọn) — lưu vào nhật ký khi bấm chuyển giai đoạn"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-coral-500"
+                  />
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(WORKFLOW_STATE_LABELS).map(([stateKey, stateLabel]) => {
                       const active = detailProduct.workflowState === stateKey;
@@ -1681,7 +2017,10 @@ export function ProductsView({
                           type="button"
                           onClick={() =>
                             runDetailAction(
-                              () => onUpdateWorkflowState(detailProduct.id, stateKey as ResearchWorkflowState),
+                              async () => {
+                                await onUpdateWorkflowState(detailProduct.id, stateKey as ResearchWorkflowState, decisionReason.trim() || undefined);
+                                setDecisionReason('');
+                              },
                               `Đã chuyển sang giai đoạn "${stateLabel}".`
                             )
                           }
@@ -1696,6 +2035,20 @@ export function ProductsView({
                       );
                     })}
                   </div>
+                  {(detailProduct.decisionLog?.length || 0) > 0 && (
+                    <ol className="space-y-1 border-l-2 border-slate-200 pl-3 text-[11px] text-slate-600" aria-label="Nhật ký quyết định">
+                      {[...(detailProduct.decisionLog || [])].reverse().slice(0, 5).map((d, i) => (
+                        <li key={`${d.at}-${i}`}>
+                          <span className="font-mono text-slate-400">
+                            {d.at.slice(8, 10)}/{d.at.slice(5, 7)}
+                          </span>{' '}
+                          <strong className="text-slate-800">{d.by}</strong>: {WORKFLOW_STATE_LABELS[d.from] || d.from} →{' '}
+                          <strong className="text-slate-800">{WORKFLOW_STATE_LABELS[d.to] || d.to}</strong>
+                          {d.reason && <span className="text-slate-500"> — {d.reason}</span>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </div>
 
                 {/* Metadata Facts */}
@@ -1713,6 +2066,12 @@ export function ProductsView({
                     <dd className="font-mono font-bold text-coral-600 mt-0.5">{detailProduct.completenessScore}%</dd>
                   </div>
                 </dl>
+
+                <TrendSeasonalityPanel
+                  workspaceId={workspaceId}
+                  title={detailProduct.title}
+                  market={detailProduct.market || defaultMarket || 'US'}
+                />
 
                 {detailProduct.description && (
                   <div className="space-y-1.5">

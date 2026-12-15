@@ -8,3 +8,4 @@ export * from './meta-parser';
 export * from './shopify-json';
 export * from './robots';
 export * from './sitemap';
+export * from './shopify-rank-lists';

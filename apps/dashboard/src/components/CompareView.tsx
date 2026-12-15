@@ -1,7 +1,23 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Product, Ad, getMarketInfo } from '@crh/shared';
+import { Product, Ad, getMarketInfo, resolveCurrentRank, ResearchWorkflowState } from '@crh/shared';
+
+/** Start from what the team is working on (shortlist), else the best trusted sellers; never arbitrary catalog order. */
+function defaultCompareIds(products: Product[]): string[] {
+  const shortlisted = products.filter(
+    (p) => p.workflowState && p.workflowState !== ResearchWorkflowState.DISCOVERED && p.workflowState !== ResearchWorkflowState.REJECT
+  );
+  if (shortlisted.length > 0) return shortlisted.slice(0, 3).map((p) => p.id);
+  return products
+    .map((p) => ({ id: p.id, r: resolveCurrentRank(p.observations, 'salesRank').value }))
+    .filter((x): x is { id: string; r: number } => x.r != null)
+    .sort((a, b) => a.r - b.r)
+    .slice(0, 3)
+    .map((x) => x.id);
+}
+
+const MISSING = <span className="text-slate-400">—</span>;
 import { generateGoogleTrendsUrl } from '@crh/connectors';
 import {
   GitCompare,
@@ -33,7 +49,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>(
     initialSelectedIds && initialSelectedIds.length > 0
       ? initialSelectedIds.slice(0, 4)
-      : products.slice(0, 3).map((p) => p.id)
+      : defaultCompareIds(products)
   );
   const [pickerSearch, setPickerSearch] = useState('');
 
@@ -41,7 +57,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
     if (initialSelectedIds && initialSelectedIds.length > 0) {
       setSelectedProductIds(initialSelectedIds.slice(0, 4));
     } else if (products.length > 0 && selectedProductIds.every((id) => !products.some((p) => p.id === id))) {
-      setSelectedProductIds(products.slice(0, 3).map((p) => p.id));
+      setSelectedProductIds(defaultCompareIds(products));
     }
   }, [initialSelectedIds, products]);
 
@@ -178,6 +194,13 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
             Cần ít nhất 2 sản phẩm để hiển thị ma trận so sánh đối đầu. Hãy thêm sản phẩm trong tab Sản phẩm.
           </p>
         </div>
+      ) : selectedProducts.length === 0 ? (
+        <div className="crh-card p-8 text-center space-y-2">
+          <h3 className="text-sm font-bold text-slate-900">Chưa chọn sản phẩm để so sánh</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Tìm và chọn sản phẩm ở ô phía trên, hoặc thêm sản phẩm vào Shortlist để chúng tự xuất hiện ở đây.
+          </p>
+        </div>
       ) : (
         /* Comparison Matrix Table */
         <div className="crh-card overflow-hidden">
@@ -247,7 +270,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                   <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Offer / Khuyến mãi</td>
                   {selectedProducts.map((p) => (
                     <td key={p.id} className="p-4 text-slate-700">
-                      {p.offerText || 'Không có ưu đãi đặc biệt'}
+                      {p.offerText || MISSING}
                     </td>
                   ))}
                 </tr>
@@ -257,9 +280,10 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                   <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Vận chuyển & Đổi trả</td>
                   {selectedProducts.map((p) => (
                     <td key={p.id} className="p-4 text-slate-700 space-y-1">
-                      <div>{p.shippingInfo || 'Giao hàng tiêu chuẩn'}</div>
+                      {/* Only what was observed on the store: a default here would read as the competitor's policy. */}
+                      <div>{p.shippingInfo || MISSING}</div>
                       <div className="text-[11px] text-emerald-700 font-medium">
-                        {p.returnPolicy || '30 ngày đổi trả'}
+                        {p.returnPolicy || MISSING}
                       </div>
                     </td>
                   ))}
@@ -359,16 +383,26 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                           {p.salePrice} {p.currency}
                         </span>
                       )}
-                      {p.salesRank != null && (
-                        <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                          R#{p.salesRank}
-                        </span>
-                      )}
-                      {p.trendingRank != null && (
-                        <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-                          TR#{p.trendingRank}
-                        </span>
-                      )}
+                      {(() => {
+                        // Same trust rules as Radar: ranks only from real sales/trending lists.
+                        const hasObs = (p.observations?.length ?? 0) > 0;
+                        const r = hasObs ? resolveCurrentRank(p.observations, 'salesRank').value : p.salesRank;
+                        const tr = hasObs ? resolveCurrentRank(p.observations, 'trendingRank').value : p.trendingRank;
+                        return (
+                          <>
+                            {r != null && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                                R#{r}
+                              </span>
+                            )}
+                            {tr != null && (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                                TR#{tr}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                     <a
                       href={generateGoogleTrendsUrl(keyword, market)}

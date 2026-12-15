@@ -48,6 +48,8 @@ interface HeaderProps {
   niches?: NicheDefinition[];
   ads?: Ad[];
   jobs?: CollectionJob[];
+  /** Blocked + failed jobs over the whole history (the jobs list only holds recent ones). */
+  issueJobsCount?: number;
   workerOnline?: boolean;
   onOpenProduct?: (product: Product) => void;
   onOpenStore?: (store: Store) => void;
@@ -74,6 +76,7 @@ export function Header({
   niches = [],
   ads = [],
   jobs = [],
+  issueJobsCount: issueJobsTotal,
   workerOnline = false,
   onOpenProduct,
   onOpenStore,
@@ -157,8 +160,8 @@ export function Header({
   }, [searchQuery, products, stores, niches, ads]);
 
   const issueJobsCount = useMemo(
-    () => jobs.filter((j) => j.state === JobState.BLOCKED || j.state === JobState.FAILED).length,
-    [jobs]
+    () => issueJobsTotal ?? jobs.filter((j) => j.state === JobState.BLOCKED || j.state === JobState.FAILED).length,
+    [jobs, issueJobsTotal]
   );
   const recentJobs = useMemo(
     () =>

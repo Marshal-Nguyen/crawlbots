@@ -13,6 +13,11 @@ export interface ExperimentEvaluation {
   systemSummary: string;
 }
 
+/** Below this, one lucky or unlucky order decides the verdict. */
+export const MIN_ORDERS_FOR_VERDICT = 3;
+/** Spending this many target CPAs without enough orders is itself a result. */
+export const SPEND_MULTIPLE_FOR_VERDICT = 2;
+
 export function evaluateExperimentMetrics(exp: Experiment): ExperimentEvaluation {
   const spend = roundMoney(exp.currentSpend || 0);
   const orders = exp.currentOrders || 0;
@@ -30,9 +35,16 @@ export function evaluateExperimentMetrics(exp: Experiment): ExperimentEvaluation
   let overallAssessment: ExperimentEvaluation['overallAssessment'] = 'insufficient_data';
   let systemSummary = '';
 
-  if (actualCPA === null || actualROAS === null) {
+  const spentEnough = exp.targetCPA > 0 && spend >= exp.targetCPA * SPEND_MULTIPLE_FOR_VERDICT;
+  if (orders === 0 && spentEnough) {
+    overallAssessment = 'both_missed';
+    systemSummary = `Đã chi ${spend} ${exp.currency} (≥ ${SPEND_MULTIPLE_FOR_VERDICT}× CPA mục tiêu ${exp.targetCPA} ${exp.currency}) nhưng chưa có đơn nào.`;
+  } else if (actualCPA === null || actualROAS === null) {
     overallAssessment = 'insufficient_data';
     systemSummary = 'Chưa có đủ dữ liệu chi tiêu hoặc đơn hàng để đánh giá CPA và ROAS.';
+  } else if (orders < MIN_ORDERS_FOR_VERDICT && !spentEnough) {
+    overallAssessment = 'insufficient_data';
+    systemSummary = `Mới có ${orders} đơn với ${spend} ${exp.currency} chi tiêu: cần ít nhất ${MIN_ORDERS_FOR_VERDICT} đơn hoặc chi ${SPEND_MULTIPLE_FOR_VERDICT}× CPA mục tiêu trước khi kết luận.`;
   } else if (cpaTargetMet && roasTargetMet) {
     overallAssessment = 'both_met';
     systemSummary = `Đạt cả 2 chỉ tiêu: CPA thực tế ${actualCPA} ${exp.currency} (≤ mục tiêu ${exp.targetCPA} ${exp.currency}) và ROAS thực tế ${actualROAS}x (≥ mục tiêu ${exp.targetROAS}x).`;

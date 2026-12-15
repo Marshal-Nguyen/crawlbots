@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Native macOS (Apple Silicon / Intel) Production Launcher for CrawlBot
+# Native macOS (Apple Silicon / Intel) Production Launcher for Commerce Research Hub
 # Runs prebuilt Next.js production server (`next start`) + non-watch Worker directly on macOS
 # with automatic LAN IP detection and gzip compression for maximum responsiveness.
 
@@ -43,7 +43,7 @@ export CRH_ADDITIONAL_ORIGINS="$ORIGINS"
 
 # Build production bundle if missing or --rebuild requested
 if [[ "$REBUILD" -eq 1 || ! -f "apps/dashboard/.next/BUILD_ID" ]]; then
-  echo "[CrawlBot Mac] Building optimized production bundle..."
+  echo "[CRH Mac] Building optimized production bundle..."
   pnpm --filter @crh/dashboard build
 fi
 
@@ -57,9 +57,9 @@ trap cleanup EXIT INT TERM
 
 if [[ "$WITH_WORKER" -eq 1 ]]; then
   if pgrep -f "apps/worker.*src/index.ts" >/dev/null 2>&1 || pgrep -f "tsx.*./src/index.ts" >/dev/null 2>&1; then
-    echo "[CrawlBot Mac] Background worker is already running — reusing active worker."
+    echo "[CRH Mac] Background worker is already running — reusing active worker."
   else
-    echo "[CrawlBot Mac] Starting native macOS worker (production, no watch overhead)..."
+    echo "[CRH Mac] Starting native macOS worker (production, no watch overhead)..."
     pnpm --filter @crh/worker start &
     WORKER_PID=$!
   fi
@@ -67,7 +67,7 @@ fi
 
 echo ""
 echo "================================================================"
-echo "  CrawlBot Native Mac Production Server"
+echo "  Commerce Research Hub — Native Mac Production Server"
 echo "  Local : http://localhost:${PORT}"
 if [[ -n "$LAN_IP" ]]; then
   echo "  LAN   : http://${LAN_IP}:${PORT}"

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Store, ShopifyDetectionStatus, SUPPORTED_MARKETS, apiErrorMessage } from '@crh/shared';
+import { ensureCrawlHostAllowed } from '../lib/collection-hosts';
 import { Globe2, Zap, ArrowRight, CheckCircle2, AlertTriangle, Package, Store as StoreIcon } from 'lucide-react';
 
 interface QuickCrawlBarProps {
@@ -65,29 +66,9 @@ export function QuickCrawlBar({
       const inferredCurrency =
         SUPPORTED_MARKETS.find((m) => m.code === inferredMarket)?.defaultCurrency || defaultCurrency;
 
-      // 1. Auto-allowlist host + www.host if user is admin and not yet allowed
-      if (isAdmin) {
-        const cfgRes = await fetch(
-          `/api/system/collection?workspaceId=${encodeURIComponent(workspaceId)}`
-        ).then((r) => r.json());
-        if (cfgRes.success && cfgRes.data) {
-          const allAllowed = new Set<string>([
-            ...(cfgRes.data.envHosts || []),
-            ...(cfgRes.data.managedHosts || []),
-          ]);
-          const toAdd = [bareHost, `www.${bareHost}`].filter((h) => !allAllowed.has(h));
-          if (toAdd.length > 0) {
-            await fetch('/api/system/collection', {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                workspaceId,
-                hosts: [...(cfgRes.data.managedHosts || []), ...toAdd],
-              }),
-            });
-          }
-        }
-      }
+      // 1. The crawler only visits allowlisted hosts: add it (global admin) or stop with the reason.
+      const allow = await ensureCrawlHostAllowed(workspaceId, host, isAdmin);
+      if (!allow.ok) throw new Error(allow.reason);
 
       // 2. Ensure Store exists for store_check
       let storeId: string | undefined;

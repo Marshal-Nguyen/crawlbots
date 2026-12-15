@@ -2,6 +2,10 @@ import { dbRepository } from '@crh/db';
 import type { CrawledProductInput } from '@crh/db';
 import { JobState, CollectionJob, ShopifyDetectionStatus } from '@crh/shared';
 import {
+  buildStoreRankSnapshots,
+  discoverShopifyRankLists,
+  rankFromList,
+  type RankCollectionPage,
   detectBotChallenge,
   detectShopify,
   extractShopifyCurrency,
@@ -18,7 +22,6 @@ import {
   parseShopifyProductJs,
   parseShopifyProductsJson,
   parseSitemapXml,
-  pickShopifyRankCollections,
   shopifyProductHandle,
 } from '@crh/extraction';
 import { domainCircuitBreaker } from './circuit-breaker';
@@ -81,25 +84,45 @@ async function fetchShopifyCollectionAdaptive(
   pathWithoutLimit: string,
   hosts: string[],
   startSize: number
-): Promise<{ items: CrawledProductInput[]; rateLimited: boolean }> {
+): Promise<RankCollectionPage<CrawledProductInput>> {
   const candidateSizes = Array.from(new Set([startSize, 50, 20, 10])).sort((a, b) => b - a);
   for (const sz of candidateSizes) {
     const sep = pathWithoutLimit.includes('?') ? '&' : '?';
     const fullUrl = `${origin}${pathWithoutLimit}${sep}limit=${sz}&page=1`;
     try {
       const colProdRes = await politeFetch(fullUrl, hosts, 'application/json');
-      if (colProdRes.status === 429) return { items: [], rateLimited: true };
-      if (colProdRes.status !== 200) return { items: [], rateLimited: false };
-      return { items: parseShopifyProductsJson(JSON.parse(colProdRes.html), origin), rateLimited: false };
+      if (colProdRes.status === 429) return { status: 'rate_limited', items: [], complete: false };
+      if (colProdRes.status === 404) return { status: 'not_found', items: [], complete: true };
+      if (colProdRes.status !== 200) return { status: 'error', items: [], complete: false };
+      const items = parseShopifyProductsJson(JSON.parse(colProdRes.html), origin);
+      return { status: 'ok', items, complete: items.length < sz };
     } catch (err) {
-      if (err instanceof RateLimitedError) return { items: [], rateLimited: true };
+      if (err instanceof RateLimitedError) return { status: 'rate_limited', items: [], complete: false };
       if (err instanceof CollectionError && err.code === 'RESPONSE_TOO_LARGE') {
         continue;
       }
-      return { items: [], rateLimited: false };
+      return { status: 'error', items: [], complete: false };
     }
   }
-  return { items: [], rateLimited: false };
+  return { status: 'error', items: [], complete: false };
+}
+
+/** Reads a store's R and TR lists with the worker's politeness rules (robots, allowlist, pacing). */
+async function discoverStoreRankLists(origin: string, hosts: string[], pageSize: number) {
+  return discoverShopifyRankLists<CrawledProductInput>({
+    fetchCollectionsIndex: async () => {
+      try {
+        const res = await politeFetch(`${origin}/collections.json?limit=250`, hosts, 'application/json');
+        if (res.status === 429) return { status: 'rate_limited', collections: [] };
+        if (res.status !== 200) return { status: res.status === 404 ? 'not_found' : 'error', collections: [] };
+        return { status: 'ok', collections: parseShopifyCollectionsJson(JSON.parse(res.html)) };
+      } catch (err) {
+        return { status: err instanceof RateLimitedError ? 'rate_limited' : 'error', collections: [] };
+      }
+    },
+    fetchCollection: (handle) =>
+      fetchShopifyCollectionAdaptive(origin, `/collections/${encodeURIComponent(handle)}/products.json`, hosts, pageSize),
+  });
 }
 
 /** Environment list (ops) plus the list admins manage in the dashboard. */
@@ -388,135 +411,46 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
   }
   if (!items.length && !stop) { await partial(job, 'EMPTY_CATALOG', 'Store không có sản phẩm công khai.'); return; }
 
-  // Best-effort Shopify ranking discovery: strictly respects robots.txt, allowlist & rate limits.
-  // Shopify's default robots.txt disallows `/collections/*sort_by*`, so we first probe clean named
-  // best-seller collections (`/collections/best-sellers/products.json`, `/collections/best-selling/products.json`)
-  // and fall back to `?sort_by=best-selling` only if robots.txt allows it. Never fails the catalog crawl.
-  // Run best-sellers & trending collection discovery on healthy crawls and PAGE_LIMIT crawls
+  // Best-effort R/TR discovery (shared standard in @crh/extraction discoverShopifyRankLists): respects robots.txt,
+  // allowlist & rate limits and never fails the catalog crawl. Runs on healthy and PAGE_LIMIT crawls
   // (large POD stores always hit PAGE_LIMIT; only skip on rate-limit/HTTP errors).
   if ((!stop || stop.code === 'PAGE_LIMIT' || stop.code === 'RESPONSE_TOO_LARGE') && items.length > 0) {
     const itemByUrl = new Map<string, CrawledProductInput>();
     for (const item of items) itemByUrl.set(item.url, item);
 
-    // Dynamic Shopify collection discovery: inspect `/collections.json` first to pick each
-    // store's actual best-seller (`R`) and trending/viral/new-arrival (`TR`) collection handles.
-    let dynamicBestSellerHandles: string[] = [];
-    let dynamicTrendingHandles: string[] = [];
-    let rankPassRateLimited = false;
-    try {
-      const colRes = await politeFetch(`${origin}/collections.json?limit=250`, hosts, 'application/json');
-      if (colRes.status === 429) {
-        rankPassRateLimited = true;
-      } else if (colRes.status === 200) {
-        const parsedCols = parseShopifyCollectionsJson(JSON.parse(colRes.html));
-        const picked = pickShopifyRankCollections(parsedCols);
-        dynamicBestSellerHandles = picked.bestSellerHandles.slice(0, 4);
-        dynamicTrendingHandles = picked.trendingHandles.slice(0, 4);
-      }
-    } catch (err) {
-      if (err instanceof RateLimitedError) rankPassRateLimited = true;
-      // Optional collection index probe; fall back cleanly to well-known handles below.
-    }
-
-    const dedupeHandles = (handles: string[]) => Array.from(new Set(handles.map((h) => h.trim().toLowerCase()).filter(Boolean)));
-    const bsHandles = dedupeHandles([...dynamicBestSellerHandles, 'best-sellers', 'best-selling', 'bestsellers', 'top-sellers']);
-    const bestSellerEndpoints = [
-      ...bsHandles.map((h) => ({
-        path: `/collections/${encodeURIComponent(h)}/products.json`,
-        source: `shopify_collection:${h}`,
-      })),
-      {
-        path: `/collections/all/products.json?sort_by=best-selling`,
-        source: 'shopify_best_selling',
-      },
-    ];
-
-    let matchedBestSellerHandle: string | null = null;
-    if (!rankPassRateLimited) {
-      for (const candidate of bestSellerEndpoints) {
-        const { items: bestSellers, rateLimited } = await fetchShopifyCollectionAdaptive(
-          origin,
-          candidate.path,
-          hosts,
-          activePageSize
-        );
-        if (rateLimited) {
-          rankPassRateLimited = true;
-          break;
+    const ranks = await discoverStoreRankLists(origin, hosts, activePageSize);
+    if (!ranks.rateLimited) {
+      const positionByUrl = (list: { items: CrawledProductInput[] }) =>
+        new Map(list.items.map((it, idx) => [it.url, idx + 1] as const));
+      const salesPos = positionByUrl(ranks.sales);
+      const trendPos = positionByUrl(ranks.trend);
+      // Products that only appear in a rank list (beyond the catalog page limit) are still worth saving.
+      for (const list of [ranks.sales, ranks.trend]) {
+        for (const it of list.items) {
+          if (!itemByUrl.has(it.url) && it.salePrice != null) {
+            const added: CrawledProductInput = { ...it };
+            items.push(added);
+            itemByUrl.set(it.url, added);
+          }
         }
-        if (bestSellers.length === 0) continue;
-        const handleMatch = candidate.source.startsWith('shopify_collection:')
-          ? candidate.source.slice('shopify_collection:'.length)
-          : null;
-        matchedBestSellerHandle = handleMatch;
-        bestSellers.forEach((bs, idx) => {
-          const rank = idx + 1;
-          const existing = itemByUrl.get(bs.url);
-          if (existing) {
-            if (existing.salesRank == null) {
-              existing.salesRank = rank;
-              existing.rankScope = 'shop';
-              existing.rankSource = candidate.source;
-            }
-          } else if (bs.salePrice != null) {
-            const enriched: CrawledProductInput = {
-              ...bs,
-              salesRank: rank,
-              rankScope: 'shop',
-              rankSource: candidate.source,
-            };
-            items.push(enriched);
-            itemByUrl.set(bs.url, enriched);
-          }
-        });
-        break;
       }
-    }
-
-    // Dynamic trending/viral/rising collection probe (avoiding whichever handle was already used for R)
-    const trHandles = dedupeHandles([
-      ...dynamicTrendingHandles,
-      'trending',
-      'trending-now',
-      'viral',
-      'tiktok-viral',
-      'hot',
-      'new-arrivals',
-      '2026-trending',
-    ]).filter((h) => h !== matchedBestSellerHandle);
-
-    if (!rankPassRateLimited) {
-      for (const handle of trHandles) {
-        const { items: trendingItems, rateLimited } = await fetchShopifyCollectionAdaptive(
-          origin,
-          `/collections/${encodeURIComponent(handle)}/products.json`,
-          hosts,
-          activePageSize
-        );
-        if (rateLimited) break;
-        if (trendingItems.length === 0) continue;
-        const trSource = `shopify_collection:${handle}`;
-        trendingItems.forEach((trItem, idx) => {
-          const rank = idx + 1;
-          const existing = itemByUrl.get(trItem.url);
-          if (existing) {
-            if (existing.trendingRank == null) {
-              existing.trendingRank = rank;
-              existing.rankScope = existing.rankScope || 'shop';
-              existing.rankSource = existing.rankSource || trSource;
-            }
-          } else if (trItem.salePrice != null) {
-            const enriched: CrawledProductInput = {
-              ...trItem,
-              trendingRank: rank,
-              rankScope: 'shop',
-              rankSource: trSource,
-            };
-            items.push(enriched);
-            itemByUrl.set(trItem.url, enriched);
+      for (const item of items) {
+        const r = rankFromList(ranks.sales, salesPos.get(item.url));
+        const tr = rankFromList(ranks.trend, trendPos.get(item.url));
+        if (r) {
+          item.salesRank = r.rank;
+          item.salesRankChecked = true;
+          if (r.rank != null) item.rankSource = ranks.sales.source ?? undefined;
+        }
+        if (tr) {
+          item.trendingRank = tr.rank;
+          item.trendingRankChecked = true;
+          if (tr.rank != null) {
+            item.trendingRankSource = ranks.trend.source ?? undefined;
+            item.rankSource = item.rankSource || ranks.trend.source || undefined;
           }
-        });
-        break;
+        }
+        if (r || tr) item.rankScope = 'shop';
       }
     }
   }
@@ -767,13 +701,22 @@ export async function runScheduledRankPulse(now = Date.now()): Promise<number> {
       if (dueStores.length === 0) continue;
 
       const products = await dbRepository.getProducts(workspace.id);
-      const productByPath = new Map<string, (typeof products)[number]>();
-      for (const p of products) {
+      const keyOf = (url: string) => {
         try {
-          const u = new URL(p.url);
-          const key = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
-          productByPath.set(key, p);
-        } catch { /* ignore malformed URL */ }
+          const u = new URL(url);
+          return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
+        } catch {
+          return null;
+        }
+      };
+      const productsByHost = new Map<string, typeof products>();
+      for (const p of products) {
+        const key = keyOf(p.url);
+        if (!key) continue;
+        const host = key.split('/')[0]!;
+        const list = productsByHost.get(host);
+        if (list) list.push(p);
+        else productsByHost.set(host, [p]);
       }
 
       const batchItems: Array<{ productId: string; snapshots: any[] }> = [];
@@ -782,95 +725,11 @@ export async function runScheduledRankPulse(now = Date.now()): Promise<number> {
       for (const store of dueStores) {
         let origin: string;
         try { origin = new URL(store.url).origin; } catch { continue; }
-
-        let bsHandles = ['best-sellers', 'best-selling', 'bestsellers', 'top-sellers'];
-        let trHandles = ['trending', 'trending-now', 'viral', 'tiktok-viral', 'hot', 'new-arrivals', '2026-trending'];
-        let rateLimited = false;
-        try {
-          const colRes = await politeFetch(`${origin}/collections.json?limit=250`, hosts, 'application/json');
-          if (colRes.status === 429) rateLimited = true;
-          else if (colRes.status === 200) {
-            const picked = pickShopifyRankCollections(parseShopifyCollectionsJson(JSON.parse(colRes.html)));
-            if (picked.bestSellerHandles.length) bsHandles = Array.from(new Set([...picked.bestSellerHandles.slice(0, 4), ...bsHandles]));
-            if (picked.trendingHandles.length) trHandles = Array.from(new Set([...picked.trendingHandles.slice(0, 4), ...trHandles]));
-          }
-        } catch (err) {
-          if (err instanceof RateLimitedError) rateLimited = true;
-        }
-        if (rateLimited) continue;
-
-        const rByPid = new Map<string, { rank: number; source: string }>();
-        let matchedR: string | null = null;
-        const rEndpoints = [
-          ...bsHandles.slice(0, 4).map((h) => ({
-            path: `/collections/${encodeURIComponent(h)}/products.json`,
-            handle: h,
-            source: `shopify_collection:${h}`,
-          })),
-          {
-            path: `/collections/all/products.json?sort_by=best-selling`,
-            handle: 'all:best-selling',
-            source: 'shopify_best_selling',
-          },
-        ];
-        for (const ep of rEndpoints) {
-          const { items: list, rateLimited: rl } = await fetchShopifyCollectionAdaptive(origin, ep.path, hosts, SHOPIFY_PAGE_SIZE);
-          if (rl) { rateLimited = true; break; }
-          if (!list.length) continue;
-          matchedR = ep.handle;
-          list.forEach((item, idx) => {
-            try {
-              const u = new URL(item.url);
-              const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
-              const prod = productByPath.get(k);
-              if (prod && !rByPid.has(prod.id)) rByPid.set(prod.id, { rank: idx + 1, source: ep.source });
-            } catch { /* ignore */ }
-          });
-          break;
-        }
-        if (rateLimited) continue;
-
-        const trByPid = new Map<string, { rank: number; source: string }>();
-        for (const h of trHandles.filter((x) => x !== matchedR).slice(0, 4)) {
-          const { items: list, rateLimited: rl } = await fetchShopifyCollectionAdaptive(
-            origin,
-            `/collections/${encodeURIComponent(h)}/products.json`,
-            hosts,
-            SHOPIFY_PAGE_SIZE
-          );
-          if (rl) { rateLimited = true; break; }
-          if (!list.length) continue;
-          list.forEach((item, idx) => {
-            try {
-              const u = new URL(item.url);
-              const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
-              const prod = productByPath.get(k);
-              if (prod && !trByPid.has(prod.id)) trByPid.set(prod.id, { rank: idx + 1, source: `shopify_collection:${h}` });
-            } catch { /* ignore */ }
-          });
-          break;
-        }
-        if (rateLimited) continue;
-
+        const ranks = await discoverStoreRankLists(origin, hosts, SHOPIFY_PAGE_SIZE);
+        if (ranks.rateLimited) continue;
         succeededStoreIds.push(store.id);
-        for (const pid of new Set([...rByPid.keys(), ...trByPid.keys()])) {
-          const r = rByPid.get(pid);
-          const tr = trByPid.get(pid);
-          batchItems.push({
-            productId: pid,
-            snapshots: [
-              {
-                observedAt: nowIso,
-                salesRank: r ? r.rank : undefined,
-                trendingRank: tr ? tr.rank : undefined,
-                rankScope: 'shop',
-                rankSource: r?.source || tr?.source || 'shopify_rank_pulse',
-                notes: 'Daily Worker Rank Pulse',
-                dataMode: 'observed',
-              },
-            ],
-          });
-        }
+        const storeHost = new URL(store.url).hostname.toLowerCase().replace(/^www\./, '');
+        batchItems.push(...buildStoreRankSnapshots(productsByHost.get(storeHost) || [], ranks, keyOf, nowIso, 'Daily Worker Rank Pulse'));
       }
 
       if (batchItems.length > 0) {

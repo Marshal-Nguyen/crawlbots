@@ -139,7 +139,8 @@ async function POSTHandler(req: Request) {
       }
       storeIdByDomain.set(s.domain, record.id);
 
-      if (autoCrawl) {
+      // A store the team archived stays archived: rediscovery must not quietly put it back on the crawl list.
+      if (autoCrawl && !record.isArchived) {
         if (!collectionEnabled) {
           continue;
         }
@@ -225,7 +226,8 @@ async function POSTHandler(req: Request) {
         }
       })();
       const linkedStoreId = prodDomain ? storeIdByDomain.get(prodDomain) : undefined;
-      const trRank = validProductBatch.length + 1;
+      // Position in our own trendScore sort: kept as a note, never stored as a trending rank (TR).
+      const huntPosition = validProductBatch.length + 1;
 
       let completeness = 35;
       if (salePrice !== null) completeness += 20;
@@ -255,7 +257,7 @@ async function POSTHandler(req: Request) {
         salePrice,
         reviewCount: typeof tp.reviewCount === 'number' && tp.reviewCount >= 0 ? Math.round(tp.reviewCount) : 0,
         reviewRating: typeof tp.rating === 'number' && tp.rating >= 0 && tp.rating <= 5 ? tp.rating : 0,
-        trendingRank: trRank,
+        trendingRank: null,
         salesRank: null,
         variants: [],
         observations: [],
@@ -273,9 +275,9 @@ async function POSTHandler(req: Request) {
       const platformSlug = String(tp.sourcePlatform || 'web').replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'web';
       validProductBatch.push({
         product: parsedProd.data,
-        trendingRank: trRank,
+        trendingRank: null,
         rankSource: `trend_hunter:${platformSlug}`,
-        notes: reasonText ? `Trend Hunter TR#${trRank} (${safeSliceUtf(reasonText, 160)})` : `Trend Hunter TR#${trRank}`,
+        notes: reasonText ? `Trend Hunter #${huntPosition} theo điểm xu hướng (${safeSliceUtf(reasonText, 160)})` : `Trend Hunter #${huntPosition} theo điểm xu hướng`,
       });
     }
 

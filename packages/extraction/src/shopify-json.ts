@@ -3,6 +3,7 @@
  * (`/products.json` for the catalog, `/products/<handle>.js` for one product).
  * Prices in `/products.json` are decimal strings; prices in `.js` are integer minor units.
  */
+import { classifyCollectionKind, SALES_RANK_COLLECTION_PATTERNS, TREND_RANK_COLLECTION_PATTERNS } from '@crh/shared';
 
 export interface CrawledVariant {
   title: string;
@@ -26,6 +27,15 @@ export interface CrawledProduct {
   isAvailable: boolean;
   variants: CrawledVariant[];
   sourceUpdatedAt?: string;
+  /** When the store launched the product (Shopify published_at, else created_at): first-seen is not a launch. */
+  sourcePublishedAt?: string;
+  /** Merchant tags: the cheapest source of occasion / recipient / personalisation facets. */
+  sourceTags?: string[];
+}
+
+function shopifyTags(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  return Array.from(new Set(list.map((t) => String(t).trim()).filter(Boolean).map((t) => t.slice(0, 60)))).slice(0, 40);
 }
 
 const toNumber = (value: unknown): number | null => {
@@ -84,6 +94,8 @@ export function parseShopifyProductsJson(payload: unknown, storeOrigin: string):
         isAvailable: variants.length === 0 ? true : variants.some((v) => v.isAvailable),
         variants,
         sourceUpdatedAt: p.updated_at || undefined,
+        sourcePublishedAt: p.published_at || p.created_at || undefined,
+        sourceTags: shopifyTags(p.tags),
       };
     });
 }
@@ -115,6 +127,8 @@ export function parseShopifyProductJs(payload: unknown, productUrl: string): Cra
     ...summarisePrices(variants),
     isAvailable: p.available !== false,
     variants,
+    sourcePublishedAt: p.published_at || p.created_at || undefined,
+    sourceTags: shopifyTags(p.tags),
   };
 }
 
@@ -205,54 +219,34 @@ export function parseShopifyCollectionsJson(payload: unknown): ShopifyCollection
   return out;
 }
 
-const BEST_SELLER_TIERS: RegExp[] = [
-  /\bbest[-_\s]?sellers?\b/i,
-  /\bbest[-_\s]?selling\b/i,
-  /\btop[-_\s]?sellers?\b/i,
-  /\bmost[-_\s]?popular\b/i,
-  /\bfan[-_\s]?fav(ou?rites?)?\b/i,
-  /\bcustomer[-_\s]?fav(ou?rites?)?\b/i,
-  /\btop[-_\s]?rated\b/i,
-  /\bpopular\b/i,
-];
-
-const TRENDING_TIERS: RegExp[] = [
-  /\btrending([-_\s]?now)?\b/i,
-  /\bviral\b/i,
-  /\btiktok\b/i,
-  /\bhot[-_\s]?(now|items?|picks?|products?|list)?\b/i,
-  /\brising\b/i,
-  /\bwhat.?s[-_\s]?new\b/i,
-  /\bjust[-_\s]?(dropped|in|landed)\b/i,
-  /\bnew[-_\s]?(arrivals?|releases?|drops?|in)\b/i,
-  /\bfeatured\b/i,
-];
-
 /**
- * Dynamically ranks a Shopify store's real public collections into best-seller (`R`) and
- * trending (`TR`) candidates so crawlers don't miss stores using custom handles like
- * `bestsellers`, `tiktok-viral`, `viral-favorites`, or `new-arrivals`.
+ * Picks a Shopify store's best-seller (`R`) and momentum (`TR`) collections from its real
+ * `/collections.json` index, using the shared rank-source standard (`@crh/shared` rank-sources):
+ * only sales-ordered lists become R and only momentum lists (trending/viral/hot/rising/TikTok)
+ * become TR. New-arrival and featured collections are never rank lists.
  */
 export function pickShopifyRankCollections(collections: ShopifyCollectionSummary[]): {
   bestSellerHandles: string[];
   trendingHandles: string[];
 } {
   const nonEmpty = collections.filter((c) => c.productsCount === null || c.productsCount > 0);
-  const rankAgainst = (tiers: RegExp[], exclude: Set<string>): string[] => {
+  const rank = (kind: 'sales' | 'momentum', tiers: readonly RegExp[]): string[] => {
     const scored: Array<{ handle: string; tier: number; count: number }> = [];
     for (const c of nonEmpty) {
-      if (exclude.has(c.handle)) continue;
-      const haystack = `${c.handle} ${c.title}`;
+      if (c.handle === 'all' || c.handle === 'frontpage') continue;
+      // Handle and title must agree: a "new-arrivals" handle titled "Hot New Arrivals" is still recency.
+      const handleKind = classifyCollectionKind(c.handle);
+      const titleKind = classifyCollectionKind(c.title);
+      const decisive = handleKind !== 'unknown' ? handleKind : titleKind;
+      if (decisive !== kind) continue;
+      const haystack = `${c.handle} ${c.title}`.replace(/[-_]+/g, ' ');
       const tier = tiers.findIndex((re) => re.test(haystack));
-      if (tier === -1) continue;
-      scored.push({ handle: c.handle, tier, count: c.productsCount ?? 10 });
+      scored.push({ handle: c.handle, tier: tier === -1 ? tiers.length : tier, count: c.productsCount ?? 10 });
     }
     scored.sort((a, b) => a.tier - b.tier || b.count - a.count);
     return scored.map((s) => s.handle);
   };
-
-  const bestSellerHandles = rankAgainst(BEST_SELLER_TIERS, new Set(['all', 'frontpage']));
-  const excludeForTrend = new Set(['all', 'frontpage', ...bestSellerHandles.slice(0, 2)]);
-  const trendingHandles = rankAgainst(TRENDING_TIERS, excludeForTrend);
+  const bestSellerHandles = rank('sales', SALES_RANK_COLLECTION_PATTERNS);
+  const trendingHandles = rank('momentum', TREND_RANK_COLLECTION_PATTERNS);
   return { bestSellerHandles, trendingHandles };
 }

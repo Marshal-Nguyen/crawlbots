@@ -1,5 +1,5 @@
 import type { Ad, Experiment, NicheDefinition, Product, ProductObservation, Store } from '@crh/shared';
-import { RankSignalType } from '@crh/shared';
+import { RankSignalType, isTrustedSalesRankSource, isTrustedTrendRankSource, resolveCurrentRank } from '@crh/shared';
 import { classifyProductGroup } from './product-group';
 
 /**
@@ -528,7 +528,7 @@ export function classifyRankSignal(
     return {
       signal: RankSignalType.WINNING,
       reason: isLowR
-        ? `Cả TR (#${trCurrent} ≤ #${topTR}) và R (#${rCurrent} ≤ #${topR}) đều thấp — đang lên trend và bán tốt thực sự.`
+        ? `Cả TR (#${trCurrent} ≤ #${topTR}) và R (#${rCurrent} ≤ #${topR}) đều thấp — nằm trong cả danh sách trending và bán chạy của store.`
         : `TR thấp (#${trCurrent}) đi kèm R đang bứt tốc nhanh vào nhóm bán tốt (#${rCurrent}).`,
     };
   }
@@ -578,8 +578,9 @@ export function extractDualRankMetrics(
   for (const o of obs) {
     const ts = Date.parse(o.observedAt);
     if (!Number.isFinite(ts)) continue;
-    const rVal = sanitizeRank(o.salesRank);
-    const trVal = sanitizeRank(o.trendingRank);
+    // Only ranks from lists that mean sales (R) or momentum (TR) count; see @crh/shared rank-sources.
+    const rVal = isTrustedSalesRankSource(o.rankSource, typeof o.salesRankChecked === 'boolean') ? sanitizeRank(o.salesRank) : null;
+    const trVal = isTrustedTrendRankSource(o.trendingRankSource || o.rankSource, typeof o.trendingRankChecked === 'boolean') ? sanitizeRank(o.trendingRank) : null;
     if (rVal !== null || trVal !== null) {
       observationCountWithRank++;
       if (!latestRankObservedAt) {
@@ -592,10 +593,14 @@ export function extractDualRankMetrics(
     if (trVal !== null) trPoints.push({ ts, observedAt: o.observedAt, value: trVal, id: o.id });
   }
 
-  // Latest point (or fallback to top-level product.salesRank / product.trendingRank if no dated obs yet)
-  const latestRPoint: DatedRankPoint | null =
-    rPoints[0] ??
-    (sanitizeRank(product.salesRank) !== null
+  // Latest point: none once a newer full pass shows the product left the list; top-level values only without observations.
+  const hasObservations = obs.length > 0;
+  const rDropped = resolveCurrentRank(obs, 'salesRank').dropped;
+  const trDropped = resolveCurrentRank(obs, 'trendingRank').dropped;
+  const latestRPoint: DatedRankPoint | null = rDropped
+    ? null
+    : rPoints[0] ??
+    (!hasObservations && sanitizeRank(product.salesRank) !== null
       ? {
           ts: Date.parse(product.updatedAt || '') || nowMs,
           observedAt: product.updatedAt || new Date(nowMs).toISOString(),
@@ -604,9 +609,10 @@ export function extractDualRankMetrics(
         }
       : null);
 
-  const latestTRPoint: DatedRankPoint | null =
-    trPoints[0] ??
-    (sanitizeRank(product.trendingRank) !== null
+  const latestTRPoint: DatedRankPoint | null = trDropped
+    ? null
+    : trPoints[0] ??
+    (!hasObservations && sanitizeRank(product.trendingRank) !== null
       ? {
           ts: Date.parse(product.updatedAt || '') || nowMs,
           observedAt: product.updatedAt || new Date(nowMs).toISOString(),

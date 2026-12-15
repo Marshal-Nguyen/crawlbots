@@ -1269,7 +1269,7 @@ export function ExperimentsView({
               <input
                 id="exp-target-cpa"
                 type="number"
-                min="0"
+                min="0.01"
                 step="any"
                 required
                 value={formData.targetCPA}
