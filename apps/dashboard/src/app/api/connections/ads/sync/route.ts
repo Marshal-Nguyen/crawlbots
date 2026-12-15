@@ -50,17 +50,21 @@ export const POST = withApi(
               (e.campaignName && e.campaignName.toLowerCase() === r.campaignName.toLowerCase())
           );
           if (match) {
-            await dbRepository.updateExperiment(match.id, {
-              currentSpend: r.spend,
-              currentOrders: r.orders,
-              currentRevenue: r.revenue,
-              impressions: r.impressions,
-              clicks: r.clicks,
-              ctr: r.ctr,
-              cpc: r.cpc,
-              lastSyncedAt: now,
-              dataSource: `${platform.toUpperCase()} CSV Report`,
-            });
+            await dbRepository.updateExperiment(
+              match.id,
+              {
+                currentSpend: r.spend,
+                currentOrders: r.orders,
+                currentRevenue: r.revenue,
+                impressions: r.impressions,
+                clicks: r.clicks,
+                ctr: r.ctr,
+                cpc: r.cpc,
+                lastSyncedAt: now,
+                dataSource: `${platform.toUpperCase()} CSV Report`,
+              },
+              match.productId
+            );
             updated++;
           } else {
             const parsed = ExperimentSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse({
@@ -137,11 +141,15 @@ export const PATCH = withApi(
         nextStatus,
       });
 
-      const updated = await dbRepository.updateExperiment(exp.id, {
-        externalStatus: nextStatus,
-        status: nextStatus === 'ACTIVE' ? 'testing' : 'paused',
-        lastSyncedAt: new Date().toISOString(),
-      });
+      const updated = await dbRepository.updateExperiment(
+        exp.id,
+        {
+          externalStatus: nextStatus,
+          status: nextStatus === 'ACTIVE' ? 'testing' : 'paused',
+          lastSyncedAt: new Date().toISOString(),
+        },
+        exp.productId
+      );
       return NextResponse.json({ success: true, data: updated });
     } catch (err) {
       return apiError('CAMPAIGN_CONTROL_ERROR', err instanceof Error ? err.message : 'Không thể thay đổi trạng thái chiến dịch.', 400);

@@ -133,8 +133,9 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
   };
   const ownProducts = products.filter(isOwn);
   const ownCurrencies = Array.from(new Set(ownProducts.map((p) => (p.currency || 'USD').toUpperCase())));
+  const singleOwnCurrency = ownCurrencies.length === 1;
   const ownCurrencyLabel = ownCurrencies.join(', ');
-  const ownAgg = aggregate(ownProducts);
+  const ownAgg = singleOwnCurrency ? aggregate(ownProducts) : { ...aggregate(ownProducts), avg: '' as const };
   const F = (formula: string, result: number | string) => ({ formula, result }) as ExcelJS.CellFormulaValue;
 
   const wb = new ExcelJS.Workbook();
@@ -275,7 +276,7 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     const currencies = Array.from(new Set(storeRows.map((p) => (p.currency || 'USD').toUpperCase())));
     const curLabel = currencies.join(', ');
     const agg = aggregate(storeRows);
-    const sameCurrency = !ownCurrencyLabel || curLabel === ownCurrencyLabel;
+    const sameCurrency = singleOwnCurrency && curLabel === ownCurrencyLabel;
     const vsOwn =
       !sameCurrency || ownAgg.avg === '' || ownAgg.avg <= 0 || agg.avg === ''
         ? ''
@@ -306,7 +307,9 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     summary.getCell(`B${baseRow}`).font = { name: FONT, size: 10, bold: true };
   }
   summary.getCell(`D${baseRow}`).value = hasOwn
-    ? F(`IF(COUNTIFS(${P('V')},"Có",${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có")/COUNTIFS(${P('V')},"Có",${P('G')},"<>"))`, ownAgg.avg)
+    ? singleOwnCurrency
+      ? F(`IF(COUNTIFS(${P('V')},"Có",${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có")/COUNTIFS(${P('V')},"Có",${P('G')},"<>"))`, ownAgg.avg)
+      : 'Nhiều tiền tệ'
     : 'Chưa đánh dấu store của công ty';
   summary.getCell(`D${baseRow}`).numFmt = PRICE;
   summary.getCell(`D${baseRow}`).font = { name: FONT, size: 10, bold: true };
@@ -346,19 +349,27 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     }
   }
   const base = blocks.find((b) => b.kind === 'base');
+  const summaryBaseCurRef = `'${SHEETS.summary}'!${baseCurCell}`;
   const groupOf = new Map(products.map((p) => [p, classifyProductGroup(p.title, p.category)]));
   groupNames.forEach((group, gi) => {
     const r = gi + 3;
     groups.getCell(r, 1).value = group;
     const inGroup = products.filter((p) => groupOf.get(p) === group);
-    const baseAgg = aggregate(inGroup.filter(isOwn));
+    const ownInGroup = inGroup.filter(isOwn);
+    const ownGroupCurrencies = Array.from(new Set(ownInGroup.map((p) => (p.currency || 'USD').toUpperCase())));
+    const baseSingleCurrency = singleOwnCurrency && (ownGroupCurrencies.length === 0 || (ownGroupCurrencies.length === 1 && ownGroupCurrencies[0] === ownCurrencyLabel));
+    const rawBaseAgg = aggregate(ownInGroup);
+    const baseAgg = baseSingleCurrency ? rawBaseAgg : { ...rawBaseAgg, avg: '' as const };
     for (const block of blocks) {
       const countCell = groups.getCell(r, block.col);
       const avgCell = groups.getCell(r, block.col + 1);
-      const agg = block.kind === 'base' ? baseAgg : aggregate(inGroup.filter((p) => resolvedStoreLabel(p) === block.label));
+      const blockRows = block.kind === 'base' ? ownInGroup : inGroup.filter((p) => resolvedStoreLabel(p) === block.label);
+      const agg = block.kind === 'base' ? baseAgg : aggregate(blockRows);
       if (block.kind === 'base') {
         countCell.value = F(`COUNTIFS(${P('V')},"Có",${P('C')},$A${r})`, agg.count);
-        avgCell.value = F(`IF(COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có",${P('C')},$A${r})/COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>"))`, agg.avg);
+        avgCell.value = singleOwnCurrency
+          ? F(`IF(COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có",${P('C')},$A${r})/COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>"))`, agg.avg)
+          : '';
       } else {
         const storeRef = `${countCell.address.replace(/\d+$/, '')}$1`;
         countCell.value = F(`COUNTIFS(${P('A')},${storeRef},${P('C')},$A${r})`, agg.count);
@@ -366,13 +377,22 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
       }
       avgCell.numFmt = PRICE;
       if (block.kind === 'rival' && base) {
+        const storeRef = `${countCell.address.replace(/\d+$/, '')}$1`;
         const baseAvg = `$${groups.getColumn(base.col + 1).letter}${r}`;
         const cmp = groups.getCell(r, block.col + 2);
-        const cmpVal = agg.avg === '' || baseAgg.avg === '' || baseAgg.avg <= 0 ? '' : agg.avg / baseAgg.avg - 1;
-        cmp.value = F(
-          `IF(OR(NOT(ISNUMBER(${avgCell.address})),NOT(ISNUMBER(${baseAvg})),${baseAvg}<=0),"",${avgCell.address}/${baseAvg}-1)`,
-          cmpVal
-        );
+        const rivalCurrencies = Array.from(new Set(blockRows.map((p) => (p.currency || 'USD').toUpperCase())));
+        const sameGroupCurrency =
+          baseSingleCurrency && rivalCurrencies.length === 1 && rivalCurrencies[0] === ownCurrencyLabel;
+        const cmpVal =
+          !sameGroupCurrency || agg.avg === '' || baseAgg.avg === '' || baseAgg.avg <= 0
+            ? ''
+            : agg.avg / baseAgg.avg - 1;
+        cmp.value = singleOwnCurrency
+          ? F(
+              `IF(OR(NOT(ISNUMBER(${avgCell.address})),NOT(ISNUMBER(${baseAvg})),${baseAvg}<=0,COUNTIFS(${P('A')},${storeRef},${P('C')},$A${r},${P('N')},"<>"&${summaryBaseCurRef})>0),"",${avgCell.address}/${baseAvg}-1)`,
+              cmpVal
+            )
+          : '';
         cmp.numFmt = '+0%;-0%;0%';
       }
     }

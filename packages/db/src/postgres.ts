@@ -552,7 +552,7 @@ export async function queryProductsPageInPostgres(
   const conditions = [sql`kind = 'products'`, sql`workspace_id = ${workspaceId}`];
 
   const numRe = '^-?[0-9]+(\\.[0-9]+)?$';
-  const isoRe = '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T|[[:space:]])[0-9]{2}:[0-9]{2}';
+  const isoRe = '^[0-9]{4}-[0-9]{2}-[0-9]{2}($|(T|[[:space:]])[0-9]{2}:[0-9]{2})';
 
   if (query.includeDemo === false) {
     conditions.push(sql`COALESCE((payload->>'isDemo')::boolean, false) = false AND COALESCE(payload->>'dataMode', '') <> 'demo'`);
@@ -569,7 +569,7 @@ export async function queryProductsPageInPostgres(
           AND btrim(COALESCE(payload->>'title', '')) ~* '\\y(arrives?|in time|extra care)\\y'
         )
         OR (
-          btrim(COALESCE(payload->>'title', '')) ~* 'gift[[:space:]]?card$'
+          btrim(COALESCE(payload->>'title', '')) ~* '\\ygift[[:space:]]?card$'
           AND array_length(regexp_split_to_array(btrim(COALESCE(payload->>'title', '')), '[[:space:]]+'), 1) <= 5
           AND btrim(COALESCE(payload->>'title', '')) !~* '(holder|money|cash)'
         )

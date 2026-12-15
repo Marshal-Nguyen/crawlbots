@@ -65,8 +65,13 @@ async function POSTHandler(req: Request) {
   try {
     const res = await fetch(u.toString(), { signal: AbortSignal.timeout(20000) });
     if (!res.ok) return apiError('UPSTREAM_ERROR', `Google Trends (SerpApi) trả lỗi ${res.status}.`, 502);
-    points = parseSerpApiTimeseries(await res.json());
-  } catch {
+    const payload = await res.json();
+    if (payload && typeof payload === 'object' && typeof (payload as { error?: unknown }).error === 'string' && (payload as { error: string }).error.trim()) {
+      return apiError('UPSTREAM_ERROR', `Google Trends (SerpApi): ${(payload as { error: string }).error.trim()}`, 502);
+    }
+    points = parseSerpApiTimeseries(payload);
+  } catch (err) {
+    console.error('[api/trends/series POST] SerpApi fetch/parse failed:', err);
     return apiError('UPSTREAM_ERROR', 'Không kết nối được Google Trends (SerpApi).', 502);
   }
   if (points.length === 0) return apiError('NO_DATA', 'Google Trends không có dữ liệu cho từ khoá này ở thị trường đã chọn.', 404);

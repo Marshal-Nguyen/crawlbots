@@ -103,6 +103,15 @@ export function NicheHunterDrawer({
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [platformTab, setPlatformTab] = useState<'ALL' | 'etsy' | 'shopify_d2c' | 'amazon_shopping' | 'tiktok'>('ALL');
   const [includeAds, setIncludeAds] = useState(true);
+  const mountedRef = useRef(true);
+  const activeWsRef = useRef(workspaceId);
+  activeWsRef.current = workspaceId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const discoveryAbortRef = useRef<AbortController | null>(null);
   const discoverySeqRef = useRef(0);
 
@@ -313,11 +322,12 @@ export function NicheHunterDrawer({
             }
           : undefined;
 
+      const targetWs = workspaceId;
       const response = await fetch('/api/niches/ingest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          workspaceId,
+          workspaceId: targetWs,
           nicheName: finalName,
           keywords: keywords.length ? keywords : [finalName].filter(Boolean),
           market,
@@ -331,17 +341,16 @@ export function NicheHunterDrawer({
         }),
       });
       const res = await response.json().catch(() => null);
+      if (!mountedRef.current || activeWsRef.current !== targetWs) return;
       if (!response.ok || !res?.success) throw new Error(apiErrorMessage(res?.error) || `HTTP ${response.status}`);
       await onIngested(res.data);
-      if (Array.isArray(res.data?.warnings) && res.data.warnings.length > 0) {
-        setError(res.data.warnings.join(' '));
-      } else {
-        onClose();
-      }
+      if (!mountedRef.current || activeWsRef.current !== targetWs) return;
+      // Always close after a successful commit (warnings are surfaced in parent notice) so user cannot accidentally re-submit & duplicate jobs.
+      onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không thể lưu ngách.');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Không thể lưu ngách.');
     } finally {
-      setIngesting(false);
+      if (mountedRef.current) setIngesting(false);
     }
   };
 

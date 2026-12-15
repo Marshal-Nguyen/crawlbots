@@ -349,6 +349,47 @@ describe('Excel Workbook Parity — Null Prices, Zero Company Avg & Wildcard URL
       }
     }
   });
+
+  it('blocks EUR-vs-USD comparison on BOTH Tổng quan store AND Theo nhóm sản phẩm (with HyperFormula parity)', async () => {
+    const own = StoreSchema.parse({ id: 's1111111-1111-1111-1111-111111111111', workspaceId: WS, name: 'OwnUSD', domain: 'own.test', url: 'https://own.test', isOwnStore: true });
+    const usdRival = StoreSchema.parse({ id: 's2222222-2222-2222-2222-222222222222', workspaceId: WS, name: 'RivalUSD', domain: 'rival.test', url: 'https://rival.test' });
+    const euroRival = StoreSchema.parse({ id: 's3333333-3333-3333-3333-333333333333', workspaceId: WS, name: 'EuroShop', domain: 'euro.test', url: 'https://euro.test' });
+
+    const items = [
+      ProductSchema.parse({ id: crypto.randomUUID(), workspaceId: WS, storeId: own.id, title: 'Own Ceramic Mug', url: 'https://own.test/p/1', salePrice: 20, currency: 'USD', market: 'US' }),
+      ProductSchema.parse({ id: crypto.randomUUID(), workspaceId: WS, storeId: usdRival.id, title: 'Rival Ceramic Mug', url: 'https://rival.test/p/1', salePrice: 25, currency: 'USD', market: 'US' }),
+      ProductSchema.parse({ id: crypto.randomUUID(), workspaceId: WS, storeId: euroRival.id, title: 'Euro Ceramic Mug', url: 'https://euro.test/p/1', salePrice: 18, currency: 'EUR', market: 'DE' }),
+    ];
+
+    const buffer = await buildAnalysisWorkbook({ workspaceName: 'CurrencyParity', products: items, stores: [own, usdRival, euroRival] });
+    const { wb, value, sheets } = await evaluateWorkbook(buffer);
+
+    const summaryUsdRow = sheets['Tổng quan store'].findIndex((r) => r[0] === 'RivalUSD') + 1;
+    const summaryEurRow = sheets['Tổng quan store'].findIndex((r) => r[0] === 'EuroShop') + 1;
+    expect(value('Tổng quan store', `L${summaryUsdRow}`)).toBeCloseTo(0.25, 6);
+    expect(value('Tổng quan store', `L${summaryEurRow}`)).toBe('');
+
+    const groupHeaderRow = sheets['Theo nhóm sản phẩm'][0]!;
+    const mugRowIdx = sheets['Theo nhóm sản phẩm'].findIndex((r) => String(r[0] || '') === 'Mug & tumbler') + 1;
+    expect(mugRowIdx).toBeGreaterThan(2);
+    const usdColIdx = groupHeaderRow.findIndex((h) => h === 'RivalUSD');
+    const eurColIdx = groupHeaderRow.findIndex((h) => h === 'EuroShop');
+    const colLetter = (idx: number) => wb.getWorksheet('Theo nhóm sản phẩm')!.getColumn(idx + 1).letter;
+    expect(value('Theo nhóm sản phẩm', `${colLetter(usdColIdx + 2)}${mugRowIdx}`)).toBeCloseTo(0.25, 6);
+    expect(value('Theo nhóm sản phẩm', `${colLetter(eurColIdx + 2)}${mugRowIdx}`)).toBe('');
+
+    // Verify XML cached values match HyperFormula 100%
+    const zip = await JSZip.loadAsync(buffer);
+    for (const [index, sheet] of wb.worksheets.entries()) {
+      const xml = await zip.file(`xl/worksheets/sheet${index + 1}.xml`)!.async('string');
+      for (const cell of xml.matchAll(/<c r="([A-Z]+\d+)"([^>]*)><f>[\s\S]*?<\/f>(?:<v>([\s\S]*?)<\/v>|<v\/>)?<\/c>/g)) {
+        const [, address, , stored] = cell;
+        const evaluated = value(sheet.name, address);
+        if (typeof evaluated === 'number') expect(Number(stored), `${sheet.name}!${address}`).toBeCloseTo(evaluated, 9);
+        else expect(stored, `${sheet.name}!${address}`).toBe(String(evaluated));
+      }
+    }
+  });
 });
 
 describe('Extraction, Ranking, Ad Velocity & Persistence Invariants', () => {
@@ -490,5 +531,50 @@ describe('Extraction, Ranking, Ad Velocity & Persistence Invariants', () => {
     expect(second.workflowState).toBe(ResearchWorkflowState.SHORTLISTED);
     expect(second.completenessScore).toBe(85);
     expect(second.observations.length).toBeGreaterThanOrEqual(2);
+
+    // Pre-existing observed product at same URL is promoted to COMPANY_ACCOUNT instead of silent no-op
+    const observed = await repo.createProduct(
+      ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).parse({
+        workspaceId: ws.id,
+        title: 'Crawled Company Hoodie',
+        url: 'https://myshop.test/products/hoodie',
+        salePrice: 40,
+        currency: 'USD',
+        market: 'US',
+        dataMode: DataMode.OBSERVED,
+      }),
+      'crawler',
+      'Worker'
+    );
+    const promoted = await repo.syncCompanyProduct(
+      ws.id,
+      ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).parse({
+        workspaceId: ws.id,
+        title: 'Official Shopify Hoodie',
+        url: 'https://myshop.test/products/hoodie',
+        sourceId: 'shopify:myshop:99',
+        sourceUpdatedAt: '2026-12-12T00:00:00Z',
+        salePrice: 44,
+        currency: 'USD',
+        market: 'US',
+        dataMode: DataMode.COMPANY_ACCOUNT,
+      })
+    );
+    expect(promoted.id).toBe(observed.id);
+    expect(promoted.dataMode).toBe(DataMode.COMPANY_ACCOUNT);
+    expect(promoted.sourceId).toBe('shopify:myshop:99');
+    expect(promoted.title).toBe('Official Shopify Hoodie');
+    expect(promoted.salePrice).toBe(44);
+  });
+
+  it('flags hadError in discoverShopifyRankLists when upstream fetches error out', async () => {
+    const res = await discoverShopifyRankLists({
+      fetchCollectionsIndex: async () => ({ status: 'error', collections: [] }),
+      fetchCollection: async () => ({ status: 'error', items: [], complete: false }),
+    });
+    expect(res.rateLimited).toBe(false);
+    expect(res.hadError).toBe(true);
+    expect(res.sales.status).toBe('unknown');
+    expect(res.trend.status).toBe('unknown');
   });
 });

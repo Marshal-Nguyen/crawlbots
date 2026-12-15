@@ -2073,10 +2073,13 @@ export class CommerceResearchRepository {
   }
 
   async syncCompanyProduct(workspaceId:string,data:Omit<Product,'id'|'createdAt'|'updatedAt'>):Promise<Product>{
-    const previous=this.products.find(product=>product.workspaceId===workspaceId&&product.sourceId===data.sourceId&&product.dataMode===DataMode.COMPANY_ACCOUNT);
+    const previous=
+      this.products.find(product=>product.workspaceId===workspaceId&&product.sourceId===data.sourceId&&product.dataMode===DataMode.COMPANY_ACCOUNT)
+      || (await this.findProductBySource(workspaceId, data.url, data.market, data.currency));
     if(previous){
-      if(previous.sourceUpdatedAt===data.sourceUpdatedAt)return previous;
-      // Only update catalog fields from Shopify; preserve historical observations, workflowState, decisionLog & completenessScore.
+      if(previous.dataMode===DataMode.COMPANY_ACCOUNT && previous.sourceId===data.sourceId && previous.sourceUpdatedAt===data.sourceUpdatedAt)return previous;
+      // Only update catalog fields from Shopify (and promote existing observed/manual record to company_account);
+      // preserve historical observations, workflowState, decisionLog & completenessScore.
       const catalogUpdates: Partial<Product> = {
         title: data.title,
         brand: data.brand || previous.brand,
@@ -2084,7 +2087,11 @@ export class CommerceResearchRepository {
         description: data.description || previous.description,
         url: data.url,
         canonicalUrl: data.canonicalUrl || data.url,
+        sourceId: data.sourceId || previous.sourceId,
         sourceUpdatedAt: data.sourceUpdatedAt,
+        dataMode: DataMode.COMPANY_ACCOUNT,
+        storeId: data.storeId || previous.storeId,
+        storeName: data.storeName || previous.storeName,
         imageUrl: data.imageUrl || previous.imageUrl,
         market: data.market,
         currency: data.currency,

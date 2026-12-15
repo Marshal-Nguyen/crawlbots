@@ -179,16 +179,20 @@ async function robotsTxt(origin: string, hosts: string[]): Promise<string | null
  */
 async function politeFetch(url: string, hosts: string[], accept?: string): Promise<FetchResult> {
   const deadline = Date.now() + 45000;
+  const bareHosts = new Set(hosts.map((h) => h.toLowerCase().replace(/^www\./, '')));
+  // Expand hosts with bare + www. variants so safeFetch matches regardless of redirect www-prefix.
+  const normalizedHosts = Array.from(new Set([...hosts.map((h) => h.toLowerCase()), ...[...bareHosts].flatMap((b) => [b, `www.${b}`])]));
   let current = url;
   for (let hop = 0; hop <= 3; hop++) {
     const target = new URL(current);
-    if (!hosts.includes(target.hostname.toLowerCase())) throw new CollectionError('POLICY_RESTRICTION', 'Tên miền chưa được cho phép thu thập.');
-    const robots = await robotsTxt(target.origin, hosts);
+    const bareTarget = target.hostname.toLowerCase().replace(/^www\./, '');
+    if (!bareHosts.has(bareTarget)) throw new CollectionError('POLICY_RESTRICTION', 'Tên miền chưa được cho phép thu thập.');
+    const robots = await robotsTxt(target.origin, normalizedHosts);
     if (robots && !isPathAllowedByRobots(robots, target.pathname + target.search, 'CommerceResearchHub')) {
       throw new CollectionError('ROBOTS_DISALLOWED', `robots.txt của ${target.hostname} không cho phép thu thập đường dẫn này.`);
     }
     await paceDomain(target.hostname);
-    const res = await safeFetch(current, hosts, Math.min(deadline, Date.now() + 20000), 0, { ...(accept ? { accept } : {}), followRedirects: false });
+    const res = await safeFetch(current, normalizedHosts, Math.min(deadline, Date.now() + 20000), 0, { ...(accept ? { accept } : {}), followRedirects: false });
     adaptPace(target.hostname, res.status);
     if (!res.location) return res;
     current = res.location;
@@ -727,6 +731,10 @@ export async function runScheduledRankPulse(now = Date.now()): Promise<number> {
         try { origin = new URL(store.url).origin; } catch { continue; }
         const ranks = await discoverStoreRankLists(origin, hosts, SHOPIFY_PAGE_SIZE);
         if (ranks.rateLimited) continue;
+        if (ranks.hadError && ranks.sales.status === 'unknown' && ranks.trend.status === 'unknown') {
+          console.warn(`[WORKER] Rank pulse errored for ${store.domain}; will retry on next cycle.`);
+          continue;
+        }
         succeededStoreIds.push(store.id);
         const storeHost = new URL(store.url).hostname.toLowerCase().replace(/^www\./, '');
         batchItems.push(...buildStoreRankSnapshots(productsByHost.get(storeHost) || [], ranks, keyOf, nowIso, 'Daily Worker Rank Pulse'));

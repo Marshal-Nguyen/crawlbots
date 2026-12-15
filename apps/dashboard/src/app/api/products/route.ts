@@ -199,10 +199,11 @@ async function GETHandler(req: Request) {
       });
     }
 
-    const products = await dbRepository.getProducts(workspaceId, { market, category, search });
+    const products = await dbRepository.getProducts(workspaceId, { market, category, search, includeDemo: false });
     return NextResponse.json({ success: true, data: products });
   } catch (err: any) {
     if (err instanceof SyntaxError) return apiError('INVALID_JSON', 'JSON không hợp lệ.', 400);
+    console.error('[api/products GET] failed:', err);
     return apiError('INTERNAL_ERROR', 'Không thể xử lý yêu cầu. Vui lòng thử lại.', 500);
   }
 }
@@ -220,6 +221,7 @@ async function POSTHandler(req: Request) {
     return NextResponse.json({ success: true, data: product }, { status: 201 });
   } catch (err: any) {
     if (err instanceof SyntaxError) return apiError('INVALID_JSON', 'JSON không hợp lệ.', 400);
+    console.error('[api/products POST] failed:', err);
     return apiError('INTERNAL_ERROR', 'Không thể xử lý yêu cầu. Vui lòng thử lại.', 500);
   }
 }

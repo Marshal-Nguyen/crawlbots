@@ -265,10 +265,20 @@ async function POSTHandler(req: Request) {
       const matchedRHandle = ranks.sales.handle;
       const matchedTrHandle = ranks.trend.handle;
 
+      const storeStatus = (
+        rateLimited
+          ? 'rate_limited'
+          : batch.length > 0
+            ? 'ok'
+            : ranks.hadError && ranks.sales.status === 'unknown' && ranks.trend.status === 'unknown'
+              ? 'error'
+              : 'no_public_collection'
+      ) as 'ok' | 'no_public_collection' | 'rate_limited' | 'error';
+
       return {
         storeName: store.name,
         domain: store.domain,
-        status: (rateLimited ? 'rate_limited' : batch.length > 0 ? 'ok' : 'no_public_collection') as 'ok' | 'no_public_collection' | 'rate_limited',
+        status: storeStatus,
         rHandle: matchedRHandle,
         trHandle: matchedTrHandle,
         batch,
@@ -281,7 +291,7 @@ async function POSTHandler(req: Request) {
     const rCount = perStoreResults.reduce((acc, r) => acc + r.rCount, 0);
     const trCount = perStoreResults.reduce((acc, r) => acc + r.trCount, 0);
     const storesWithRanks = perStoreResults.filter((r) => r.batch.length > 0).length;
-    const storesFailed = perStoreResults.filter((r) => ['rate_limited', 'robots_unavailable', 'blocked'].includes(r.status)).length;
+    const storesFailed = perStoreResults.filter((r) => ['rate_limited', 'robots_unavailable', 'blocked', 'error'].includes(r.status)).length;
     const details = perStoreResults.map((r) => ({
       storeName: r.storeName,
       domain: r.domain,

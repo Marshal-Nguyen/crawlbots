@@ -94,8 +94,14 @@ async function POSTHandler(req: Request) {
 
     if (isGlobalAdmin && validStores.length > 0) {
       const currentHosts = await dbRepository.getCollectionHosts();
-      const toAdd = validStores.flatMap((s) => [s.domain, `www.${s.domain}`]);
-      const merged = Array.from(new Set([...currentHosts, ...toAdd])).slice(0, 200);
+      // Store bare hostnames cleanly (worker normalizes www. automatically) to avoid halving the 200-host cap.
+      const toAdd = validStores.map((s) => s.domain);
+      const union = Array.from(new Set([...currentHosts, ...toAdd]));
+      const merged = union.slice(0, 200);
+      if (union.length > 200) {
+        const dropped = union.slice(200);
+        warnings.push(`Danh sách tên miền cấp phép toàn hệ thống đã chạm giới hạn 200 (${dropped.length} domain mới chưa được thêm: ${dropped.slice(0, 3).join(', ')}).`);
+      }
       await dbRepository.setCollectionHosts(merged);
     }
 
@@ -110,6 +116,11 @@ async function POSTHandler(req: Request) {
 
     // 3. Create or reuse Store records & enqueue crawl jobs
     const existingStores = await dbRepository.getStores(workspaceId);
+    const existingActiveStoreJobDomains = new Set(
+      (await dbRepository.getJobs(workspaceId))
+        .filter((j) => j.kind === 'store_check' && (j.state === JobState.QUEUED || j.state === JobState.RUNNING || j.state === JobState.RETRY_SCHEDULED))
+        .map((j) => j.domain.toLowerCase().replace(/^www\./, ''))
+    );
     const currency = getMarketInfo(market)?.defaultCurrency || 'USD';
     const createdStores = [];
     const updatedStores = [];
@@ -160,6 +171,9 @@ async function POSTHandler(req: Request) {
           skippedNotAllowed++;
           continue;
         }
+        if (existingActiveStoreJobDomains.has(s.domain)) {
+          continue;
+        }
         try {
           const job = await dbRepository.createJob({
             workspaceId,
@@ -174,6 +188,7 @@ async function POSTHandler(req: Request) {
             isDemo: false,
             storeId: record.id,
           });
+          existingActiveStoreJobDomains.add(s.domain);
           enqueuedJobs.push(job);
         } catch (jobErr) {
           console.error('[api/niches/ingest] enqueue job failed:', s.domain, jobErr);
@@ -353,10 +368,15 @@ async function POSTHandler(req: Request) {
       try {
         const batchRes = await dbRepository.upsertObservedAdsBatch(validAdsBatch, user.name || 'Niche Hunter');
         savedAdsCount = batchRes.ads.length;
-        await dbRepository.relinkAdsToProducts(workspaceId, user.name || 'Niche Hunter').catch(() => null);
+        try {
+          await dbRepository.relinkAdsToProducts(workspaceId, user.name || 'Niche Hunter');
+        } catch (relinkErr) {
+          console.error('[api/niches/ingest] relinkAdsToProducts failed:', relinkErr);
+          warnings.push('Đã lưu quảng cáo nhưng bước tự động liên kết với sản phẩm tạm thời gặp lỗi — có thể bấm "Liên kết lại Ads" trong tab Quảng cáo.');
+        }
       } catch (adErr) {
-        failedAdsCount += validAdsBatch.length;
         console.error('[api/niches/ingest] upsertObservedAdsBatch failed:', adErr);
+        warnings.push(`Lưu ${validAdsBatch.length} mẫu quảng cáo vào CSDL thất bại (các ngách/store/SP khác đã được lưu).`);
       }
     }
     if (failedAdsCount > 0) {

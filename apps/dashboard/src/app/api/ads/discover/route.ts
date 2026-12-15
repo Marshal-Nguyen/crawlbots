@@ -53,22 +53,34 @@ async function POSTHandler(req: Request) {
     });
 
     const actor = currentUser()?.name || 'Ad Discovery Collector';
-    let created = 0;
-    let updated = 0;
-    const savedAds = [];
+    const validAds = [];
 
     for (const candidate of result.candidates) {
       const rawInput = candidateToAdInput(candidate, { workspaceId, storeId, productId });
       const parsed = AdSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse(rawInput);
       if (!parsed.success) continue;
-      const upserted = await dbRepository.upsertObservedAd(parsed.data, actor);
-      if (upserted.created) created++;
-      else updated++;
-      savedAds.push(upserted.ad);
+      validAds.push(parsed.data);
     }
 
-    if (savedAds.length > 0) {
-      await dbRepository.relinkAdsToProducts(workspaceId, actor).catch(() => null);
+    let created = 0;
+    let updated = 0;
+    let savedAds: Awaited<ReturnType<typeof dbRepository.getAds>> = [];
+
+    if (validAds.length > 0) {
+      const batchRes = await dbRepository.upsertObservedAdsBatch(validAds, actor);
+      created = batchRes.created;
+      updated = batchRes.updated;
+      savedAds = batchRes.ads;
+      try {
+        const relinked = await dbRepository.relinkAdsToProducts(workspaceId, actor);
+        if (relinked.linkedProducts > 0 || relinked.linkedStores > 0) {
+          const savedIds = new Set(savedAds.map((a) => a.id));
+          const freshAds = await dbRepository.getAds(workspaceId);
+          savedAds = freshAds.filter((a) => savedIds.has(a.id));
+        }
+      } catch (relinkErr) {
+        console.error('[api/ads/discover] relinkAdsToProducts failed:', relinkErr);
+      }
     }
 
     return NextResponse.json({

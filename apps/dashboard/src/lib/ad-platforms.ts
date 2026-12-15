@@ -276,23 +276,27 @@ export async function syncRemoteCampaigns(
         (e.campaignName && e.campaignName.toLowerCase() === camp.campaignName.toLowerCase() && e.adPlatform === camp.platform)
     );
     if (match) {
-      await dbRepository.updateExperiment(match.id, {
-        campaignName: camp.campaignName,
-        externalCampaignId: camp.externalCampaignId,
-        externalStatus: camp.externalStatus,
-        currentSpend: camp.spend,
-        currentOrders: camp.orders,
-        currentRevenue: camp.revenue,
-        impressions: camp.impressions,
-        clicks: camp.clicks,
-        ctr: camp.ctr,
-        cpc: camp.cpc,
-        dailyBudget: camp.dailyBudget ?? match.dailyBudget,
-        lastSyncedAt: now,
-        dataSource: source === 'meta_ads' ? 'Meta Marketing API (30d)' : 'TikTok Business API (30d)',
-        dataMode: DataMode.COMPANY_ACCOUNT,
-        status: camp.externalStatus === 'PAUSED' ? 'paused' : match.status === 'draft' ? 'testing' : match.status,
-      });
+      await dbRepository.updateExperiment(
+        match.id,
+        {
+          campaignName: camp.campaignName,
+          externalCampaignId: camp.externalCampaignId,
+          externalStatus: camp.externalStatus,
+          currentSpend: camp.spend,
+          currentOrders: camp.orders,
+          currentRevenue: camp.revenue,
+          impressions: camp.impressions,
+          clicks: camp.clicks,
+          ctr: camp.ctr,
+          cpc: camp.cpc,
+          dailyBudget: camp.dailyBudget ?? match.dailyBudget,
+          lastSyncedAt: now,
+          dataSource: source === 'meta_ads' ? 'Meta Marketing API (30d)' : 'TikTok Business API (30d)',
+          dataMode: DataMode.COMPANY_ACCOUNT,
+          status: camp.externalStatus === 'PAUSED' ? 'paused' : match.status === 'draft' ? 'testing' : match.status,
+        },
+        match.productId
+      );
       updated++;
     } else {
       const parsed = ExperimentSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse({

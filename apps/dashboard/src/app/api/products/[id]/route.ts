@@ -38,6 +38,7 @@ async function GETHandler(
       },
     });
   } catch (err: any) {
+    console.error('[api/products/[id] GET] failed:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
@@ -139,6 +140,7 @@ async function PATCHHandler(
     }
     return NextResponse.json({ success: true, data: updated });
   } catch (err: any) {
+    console.error('[api/products/[id] PATCH] failed:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }

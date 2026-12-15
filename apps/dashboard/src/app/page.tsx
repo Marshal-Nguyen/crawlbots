@@ -42,6 +42,7 @@ import {
   ResearchWorkflowState,
   ProfitCalculatorInput,
   getMarketInfo,
+  resolveCurrentRank,
 } from '@crh/shared';
 import {
   RankedOpportunityCandidate,
@@ -140,6 +141,8 @@ export default function DashboardPage() {
   const [tourBannerDismissed, setTourBannerDismissed] = useState(true);
   const driverRef = useRef<Driver | null>(null);
   const tourTimerRef = useRef<number | null>(null);
+  const activeTabRef = useRef<string>(activeTab);
+  activeTabRef.current = activeTab;
   const [advertiserIntelIntent, setAdvertiserIntelIntent] = useState<{
     query: string;
     country?: string;
@@ -299,11 +302,21 @@ export default function DashboardPage() {
     }
   }, [activeWorkspaceId, activeTab, selectedProductId, selectedStoreFilter, loading, updateUrlParams]);
 
-  // Handle Workspace Switch (Fixes A2: Reset or validate selectedProductId)
+  // Handle Workspace Switch (Fixes A2: Reset or validate selectedProductId & workspace-scoped intents)
   const handleSelectWorkspace = (newWsId: string) => {
     setActiveWorkspaceId(newWsId);
     setSelectedStoreFilter('ALL');
     setInvalidRequestedProductId(null);
+    setCompareProductIds([]);
+    setExperimentPrefill(null);
+    setRadarLaunchIntent(null);
+    setAdvertiserIntelIntent(null);
+    setProductsOccasionIntent(null);
+    setProductsSearchIntent(null);
+    setFocusedProductId(null);
+    setMutationError('');
+    setMutationNotice('');
+    setDegradedSections([]);
 
     const wsProducts = products.filter((p) => p.workspaceId === newWsId);
     const stillValid = wsProducts.some((p) => p.id === selectedProductId);
@@ -750,12 +763,18 @@ export default function DashboardPage() {
   };
 
   const handleReloadAfterImport = async () => {
-    const [prodsRes, adsRes] = await Promise.all([
-      fetch(`/api/products?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json()),
-      fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json()),
+    const targetWsId = activeWorkspaceId;
+    const [prodsResp, adsResp] = await Promise.all([
+      fetch(`/api/products?workspaceId=${encodeURIComponent(targetWsId)}`),
+      fetch(`/api/ads?workspaceId=${encodeURIComponent(targetWsId)}`),
     ]);
-    if (prodsRes.success) setProducts(prodsRes.data);
-    if (adsRes.success) setAds(adsRes.data);
+    const [prodsRes, adsRes] = await Promise.all([
+      prodsResp.json().catch(() => null),
+      adsResp.json().catch(() => null),
+    ]);
+    if (activeWorkspaceIdRef.current !== targetWsId) return;
+    if (prodsResp.ok && prodsRes?.success) setProducts(prodsRes.data);
+    if (adsResp.ok && adsRes?.success) setAds(adsRes.data);
   };
 
   // Deep Link helper (A1)
@@ -1069,8 +1088,16 @@ export default function DashboardPage() {
         setProductsRefreshNonce((n) => n + 1);
       }
       if (res.savedAdsCount > 0) {
-        const adsRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json());
-        if (adsRes.success) setAds(adsRes.data);
+        const targetWsId = activeWorkspaceId;
+        try {
+          const adsResp = await fetch(`/api/ads?workspaceId=${encodeURIComponent(targetWsId)}`);
+          const adsRes = await adsResp.json().catch(() => null);
+          if (activeWorkspaceIdRef.current === targetWsId && adsResp.ok && adsRes?.success) {
+            setAds(adsRes.data);
+          }
+        } catch {
+          // Ads were persisted; keep notice visible and let next refresh pick them up.
+        }
       }
       if (activeTab === 'niche-radar' && res.niche) {
         setRadarLaunchIntent({ niche: res.niche.name, nonce: Date.now() });
@@ -1084,11 +1111,12 @@ export default function DashboardPage() {
         res.occasionId && res.occasionId in OCCASION_LABELS
           ? OCCASION_LABELS[res.occasionId as OccasionId]
           : null;
-      if (parts.length > 0 || res.niche) {
+      const warningsText = Array.isArray(res.warnings) && res.warnings.length > 0 ? ` Lưu ý: ${res.warnings.join(' ')}` : '';
+      if (parts.length > 0 || res.niche || warningsText) {
         setMutationNotice(
           `Đã lưu ${parts.join(', ') || (res.niche ? `ngách "${res.niche.name}"` : 'dữ liệu')}${
             occasionName ? ` cho dịp ${occasionName}` : ''
-          }.`
+          }.${warningsText}`
         );
       }
     },
@@ -1103,14 +1131,22 @@ export default function DashboardPage() {
   // First-visit non-intrusive RnD guide prompt (remembered per user in localStorage)
   useEffect(() => {
     if (typeof window === 'undefined' || !user?.id) return;
-    const seen = window.localStorage.getItem(`crh-rnd-tour-seen:${user.id}`);
-    setTourBannerDismissed(seen === '1');
+    try {
+      const seen = window.localStorage.getItem(`crh-rnd-tour-seen:${user.id}`);
+      setTourBannerDismissed(seen === '1');
+    } catch {
+      setTourBannerDismissed(true);
+    }
   }, [user?.id]);
 
   const markTourSeen = useCallback(() => {
     setTourBannerDismissed(true);
     if (typeof window !== 'undefined' && user?.id) {
-      window.localStorage.setItem(`crh-rnd-tour-seen:${user.id}`, '1');
+      try {
+        window.localStorage.setItem(`crh-rnd-tour-seen:${user.id}`, '1');
+      } catch {
+        // Ignore restricted storage / private mode quota errors
+      }
     }
   }, [user?.id]);
 
@@ -1131,19 +1167,30 @@ export default function DashboardPage() {
 
   useEffect(() => stopActiveTour, [stopActiveTour]);
 
+  // Destroy any running spotlight overlay or pending timer if workspace/loading/auth state changes.
+  useEffect(() => {
+    stopActiveTour();
+  }, [activeWorkspaceId, loading, needsLogin, stopActiveTour]);
+
   const startTourForTab = useCallback(
     (tabId: GuideTabId) => {
       stopActiveTour();
       markTourSeen();
+      const targetWsId = activeWorkspaceId;
       const needsSwitch = activeTab !== tabId;
+      if (tabId === 'niche-radar') {
+        // Ensure Radar shows the Catalog R/TR view where radar-kpis, radar-filters, and R/TR table exist.
+        setRadarLaunchIntent({ radarMode: 'store_catalog', nonce: Date.now() });
+      }
       if (needsSwitch) {
         setActiveTab(tabId);
-        updateUrlParams(activeWorkspaceId, tabId, selectedProductId);
+        updateUrlParams(targetWsId, tabId, selectedProductId);
         if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
       }
       if (typeof window === 'undefined') return;
       tourTimerRef.current = window.setTimeout(() => {
         tourTimerRef.current = null;
+        if (activeWorkspaceIdRef.current !== targetWsId || activeTabRef.current !== tabId) return;
         const steps = buildDriverStepsForTab(tabId);
         const d = createDriver({
           showProgress: true,
@@ -1164,14 +1211,16 @@ export default function DashboardPage() {
         });
         driverRef.current = d;
         d.drive();
-      }, needsSwitch ? 260 : 120);
+      }, needsSwitch || tabId === 'niche-radar' ? 280 : 120);
     },
-    [activeTab, activeWorkspaceId, markTourSeen, selectedProductId, stopActiveTour]
+    [activeTab, activeWorkspaceId, markTourSeen, selectedProductId, stopActiveTour, updateUrlParams]
   );
 
   const rndProgress: RndProgressStats = useMemo(() => {
     const hasTracked = currentProducts.some(
-      (p) => (p.salesRank != null && p.salesRank > 0) || (p.trendingRank != null && p.trendingRank > 0) || (p.observations || []).some((o) => o.salesRank != null || o.trendingRank != null)
+      (p) =>
+        resolveCurrentRank(p.observations, 'salesRank').value != null ||
+        resolveCurrentRank(p.observations, 'trendingRank').value != null
     );
     const hasShortlist = currentProducts.some(
       (p) => !!p.workflowState && p.workflowState !== ResearchWorkflowState.DISCOVERED && p.workflowState !== ResearchWorkflowState.REJECT
@@ -1685,11 +1734,13 @@ export default function DashboardPage() {
                 return res.data;
               }}
               onRanksRefreshed={async () => {
-                const response = await fetch(`/api/products?workspaceId=${encodeURIComponent(activeWorkspaceId)}`);
+                const targetWsId = activeWorkspaceId;
+                const response = await fetch(`/api/products?workspaceId=${encodeURIComponent(targetWsId)}`);
                 const prodRes = await response.json().catch(() => null);
                 if (!response.ok || !prodRes?.success) {
                   throw new Error(apiErrorMessage(prodRes?.error) || 'Không thể tải lại danh sách sản phẩm sau khi chụp R/TR.');
                 }
+                if (activeWorkspaceIdRef.current !== targetWsId) return;
                 setProducts(prodRes.data);
               }}
               onRecordRankSnapshots={handleRecordRankSnapshots}

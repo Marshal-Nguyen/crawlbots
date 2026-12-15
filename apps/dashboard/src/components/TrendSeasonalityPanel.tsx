@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { SeasonalityProfile } from '@crh/analysis';
 import { CalendarRange, RefreshCw } from 'lucide-react';
 
@@ -33,22 +33,44 @@ export function TrendSeasonalityPanel({ workspaceId, title, market }: { workspac
   const [data, setData] = useState<SeriesResponse | null>(null);
   const [loading, setLoading] = useState<'cache' | 'fetch' | null>(null);
   const [error, setError] = useState('');
+  const fetchCtrlRef = useRef<AbortController | null>(null);
 
   useEffect(() => setKeyword(defaultTrendKeyword(title)), [title]);
 
+  useEffect(() => {
+    return () => {
+      fetchCtrlRef.current?.abort();
+    };
+  }, []);
+
   // Free cache lookup whenever the keyword settles.
   useEffect(() => {
-    if (!workspaceId || keyword.trim().length < 2) return;
+    fetchCtrlRef.current?.abort();
+    if (!workspaceId || keyword.trim().length < 2) {
+      setData(null);
+      setError('');
+      setLoading(null);
+      return;
+    }
     const ctrl = new AbortController();
     const t = setTimeout(async () => {
       setLoading('cache');
       setError('');
       try {
         const q = new URLSearchParams({ workspaceId, keyword: keyword.trim(), geo });
-        const res = await fetch(`/api/trends/series?${q}`, { signal: ctrl.signal }).then((r) => r.json());
-        setData(res.success ? res.data : null);
+        const resp = await fetch(`/api/trends/series?${q}`, { signal: ctrl.signal });
+        const res = await resp.json().catch(() => null);
+        if (ctrl.signal.aborted) return;
+        if (!resp.ok) {
+          setData(null);
+          setError(res?.error?.message || `Lỗi tải cache Google Trends (HTTP ${resp.status}).`);
+          return;
+        }
+        setData(res?.success ? res.data : null);
       } catch {
-        // Aborted or offline: keep the previous view.
+        if (!ctrl.signal.aborted) {
+          setError('Không kết nối được máy chủ khi kiểm tra cache Google Trends.');
+        }
       } finally {
         if (!ctrl.signal.aborted) setLoading(null);
       }
@@ -61,20 +83,26 @@ export function TrendSeasonalityPanel({ workspaceId, title, market }: { workspac
 
   const fetchFromTrends = async () => {
     if (!workspaceId) return;
+    fetchCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    fetchCtrlRef.current = ctrl;
     setLoading('fetch');
     setError('');
     try {
-      const res = await fetch('/api/trends/series', {
+      const resp = await fetch('/api/trends/series', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspaceId, keyword: keyword.trim(), geo, force: data?.stale === true }),
-      }).then((r) => r.json());
-      if (res.success) setData(res.data);
-      else setError(res.error?.message || 'Không lấy được dữ liệu Google Trends.');
+        signal: ctrl.signal,
+      });
+      const res = await resp.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (resp.ok && res?.success) setData(res.data);
+      else setError(res?.error?.message || `Không lấy được dữ liệu Google Trends (HTTP ${resp.status}).`);
     } catch {
-      setError('Không kết nối được máy chủ.');
+      if (!ctrl.signal.aborted) setError('Không kết nối được máy chủ.');
     } finally {
-      setLoading(null);
+      if (!ctrl.signal.aborted) setLoading(null);
     }
   };
 

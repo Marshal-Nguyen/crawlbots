@@ -502,6 +502,7 @@ export function ProductsView({
   const useServerPagination =
     Boolean(workspaceId) && viewMode !== 'by_store' && products.length >= SERVER_PAGINATION_THRESHOLD;
 
+  const [serverRetryNonce, setServerRetryNonce] = useState(0);
   const [serverPageState, setServerPageState] = useState<{
     items: Product[];
     page: number;
@@ -594,6 +595,7 @@ export function ProductsView({
     priceMax,
     search,
     productsRefreshNonce,
+    serverRetryNonce,
     products.length,
   ]);
 
@@ -754,6 +756,8 @@ export function ProductsView({
         setObsForm((prev) => ({ ...prev, notes: '' }));
         setDetailMessage('Đã ghi nhận bản ghi giá mới.');
       }
+    } catch (err) {
+      setDetailMessage(err instanceof Error ? err.message : 'Không thể ghi nhận bản ghi giá mới.');
     } finally {
       setSubmittingObs(false);
     }
@@ -1646,10 +1650,22 @@ export function ProductsView({
                 trong <strong className="font-mono text-slate-900">{displayTotal.toLocaleString('en-US')}</strong> sản phẩm
                 {useServerPagination && (
                   <span className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-mono text-slate-500">
-                    {serverPageState.loading ? 'Đang tải trang...' : 'Phân trang máy chủ'}
+                    {serverPageState.loading ? 'Đang tải trang...' : serverPageState.error ? 'Dự phòng bộ nhớ cục bộ' : 'Phân trang máy chủ'}
                   </span>
                 )}
               </>
+            )}
+            {useServerPagination && serverPageState.error && (
+              <span className="ml-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                <span>Lỗi tải trang máy chủ: {serverPageState.error}</span>
+                <button
+                  type="button"
+                  onClick={() => setServerRetryNonce((n) => n + 1)}
+                  className="underline font-bold hover:text-amber-950"
+                >
+                  Thử lại
+                </button>
+              </span>
             )}
             {hiddenAddOnCount > 0 && (
               <span
@@ -1809,7 +1825,7 @@ export function ProductsView({
         </div>
       ) : viewMode === 'by_store' ? (
         /* Grouped by Store View: Each competitor gets its own collapsible section with KPIs */
-        <div className="space-y-4">
+        <div data-tour="products-grid" className="space-y-4">
           {groupedByStore.map(({ summary, items }) => {
             const isCollapsed = !!collapsedStores[summary.id];
             const limit = expandedStoreLimits[summary.id] ?? STORE_PREVIEW_COUNT;
@@ -1912,7 +1928,7 @@ export function ProductsView({
 
                 {!isCollapsed && (
                   <div className="p-4 space-y-4">
-                    <div data-tour="products-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {visibleItems.map((item) => renderProductCard(item, { hideStoreBadge: true }))}
                     </div>
 
@@ -1965,7 +1981,7 @@ export function ProductsView({
         </div>
       ) : (
         /* Compact High-Density Data Table */
-        <div className="crh-card overflow-hidden">
+        <div data-tour="products-grid" className="crh-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">

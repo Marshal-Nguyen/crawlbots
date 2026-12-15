@@ -32,6 +32,8 @@ export interface RankListResult<T> {
 
 export interface ShopifyRankDiscovery<T> {
   rateLimited: boolean;
+  /** True when at least one index or collection fetch failed with an error (timeout, robots disallow, 5xx, parse error). */
+  hadError?: boolean;
   sales: RankListResult<T>;
   trend: RankListResult<T>;
 }
@@ -47,7 +49,8 @@ export async function discoverShopifyRankLists<T>(deps: {
   fetchCollection: (handle: string) => Promise<RankCollectionPage<T>>;
 }): Promise<ShopifyRankDiscovery<T>> {
   const index = await deps.fetchCollectionsIndex().catch(() => ({ status: 'error' as const, collections: [] }));
-  if (index.status === 'rate_limited') return { rateLimited: true, sales: unknownList(), trend: unknownList() };
+  if (index.status === 'rate_limited') return { rateLimited: true, hadError: false, sales: unknownList(), trend: unknownList() };
+  let hadError = index.status === 'error';
 
   // The public index lists up to 250 published collections per page. Only treat it as exhaustive when < 250;
   // on large POD stores with 250+ collections, a missing handle may live on page 2+ so we must NOT wipe existing ranks!
@@ -70,7 +73,10 @@ export async function discoverShopifyRankLists<T>(deps: {
         rateLimited = true;
         return unknownList();
       }
-      if (page.status === 'error') sawError = true;
+      if (page.status === 'error') {
+        sawError = true;
+        hadError = true;
+      }
       if (page.status === 'ok' && page.items.length > 0) {
         return { status: 'found', handle, source: `shopify_collection:${handle}`, items: page.items, complete: page.complete };
       }
@@ -80,7 +86,7 @@ export async function discoverShopifyRankLists<T>(deps: {
   };
 
   const sales = await readList(salesHandles);
-  if (rateLimited) return { rateLimited, sales: unknownList(), trend: unknownList() };
+  if (rateLimited) return { rateLimited, hadError, sales: unknownList(), trend: unknownList() };
   const rawTrendHandles =
     picked && picked.trendingHandles.length > 0
       ? picked.trendingHandles
@@ -89,8 +95,8 @@ export async function discoverShopifyRankLists<T>(deps: {
         : DEFAULT_TREND_HANDLES;
   const trendHandles = rawTrendHandles.filter((h) => h !== sales.handle);
   const trend = await readList(trendHandles);
-  if (rateLimited) return { rateLimited, sales, trend: unknownList() };
-  return { rateLimited: false, sales, trend };
+  if (rateLimited) return { rateLimited, hadError, sales, trend: unknownList() };
+  return { rateLimited: false, hadError, sales, trend };
 }
 
 /**

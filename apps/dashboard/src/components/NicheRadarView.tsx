@@ -1784,7 +1784,7 @@ export function NicheRadarView({
               </div>
             </div>
           ) : (
-            <>
+            <div data-tour="radar-table">
               {/* Mobile Card Stack (zero horizontal overflow on <768px) */}
               <div className="md:hidden divide-y divide-slate-100">
                 {filteredTrendEntries.map(({ entry, platform }, idx) => {
@@ -1857,7 +1857,7 @@ export function NicheRadarView({
                 })}
               </div>
 
-              <div data-tour="radar-table" className="hidden md:block overflow-x-auto">
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                   <tr>
@@ -2001,7 +2001,7 @@ export function NicheRadarView({
                 </tbody>
               </table>
             </div>
-            </>
+            </div>
           )}
         </section>
       )}
@@ -2385,7 +2385,7 @@ export function NicheRadarView({
               </div>
             )}
 
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+            <div data-tour="radar-filters" className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[var(--crh-ink-muted)]" aria-hidden />
                 <input
@@ -2432,7 +2432,6 @@ export function NicheRadarView({
               )}
 
               <select
-                data-tour="radar-filters"
                 aria-label="Lọc theo phân loại tín hiệu"
                 value={selectedSignal}
                 onChange={(e) => {
@@ -2581,7 +2580,7 @@ export function NicheRadarView({
             </div>
           </div>
         ) : (
-          <div>
+          <div data-tour="radar-table">
             {/* Mobile Card Layout (<768px) — avoids 917px horizontal table overflow on phones */}
             <div className="md:hidden divide-y divide-slate-100">
               {pageEntries.map((entry) => {
@@ -2740,7 +2739,7 @@ export function NicheRadarView({
               })}
             </div>
 
-            <div data-tour="radar-table" className="hidden md:block overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                 <tr>

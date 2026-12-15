@@ -34,7 +34,8 @@ function escapeHtml(raw: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatStepHtml(step: TourStepSpec): string {
@@ -354,7 +355,7 @@ export function buildDriverStepsForTab(tabId: string): DriveStep[] {
     steps.push({
       element: s.selector,
       popover: {
-        title: s.title,
+        title: escapeHtml(s.title),
         description: formatStepHtml(s),
         side: s.side || 'bottom',
         align: 'start',
@@ -366,7 +367,7 @@ export function buildDriverStepsForTab(tabId: string): DriveStep[] {
   if (steps.length === 0) {
     steps.push({
       popover: {
-        title: `Hướng dẫn nhanh · ${config.label}`,
+        title: escapeHtml(`Hướng dẫn nhanh · ${config.label}`),
         description: formatStepHtml({
           title: config.label,
           what: config.shortGoal,

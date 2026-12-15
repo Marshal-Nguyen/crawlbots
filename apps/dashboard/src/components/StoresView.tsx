@@ -206,7 +206,7 @@ export function StoresView({
       )}
 
       {/* Header Bar */}
-      <div data-tour="stores-list" className="crh-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="crh-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
             {showArchived ? 'Store đã lưu trữ' : <>Store &amp; Đối thủ đang theo dõi</>}{' '}
@@ -257,7 +257,7 @@ export function StoresView({
 
       {/* Empty States (D1) */}
       {stores.length === 0 ? (
-        <div className="crh-card p-12 text-center space-y-3.5">
+        <div data-tour="stores-list" className="crh-card p-12 text-center space-y-3.5">
           <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
             <StoreIcon className="w-7 h-7" />
           </div>
@@ -293,7 +293,7 @@ export function StoresView({
           </button>}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div data-tour="stores-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredStores.map((store) => {
             const primaryCountry = store.targetMarkets[0] || 'US';
             const metaUrl = generateMetaAdLibraryUrl(store.name, primaryCountry);
