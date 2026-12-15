@@ -448,7 +448,7 @@ export function ProfitCalcView({
               1. Nhập 4 con số cơ bản cho 1 đơn hàng
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Các chi phí phụ (phí cổng thanh toán {input.paymentGatewayFeePercent}% + {input.paymentGatewayFixedFee}$, tỷ lệ hoàn {input.expectedRefundRatePercent}%) đã được cài sẵn theo chuẩn thực tế.
+              Các chi phí phụ (phí cổng thanh toán {input.paymentGatewayFeePercent}% + {input.paymentGatewayFixedFee} {input.currency}, tỷ lệ hoàn {input.expectedRefundRatePercent}%) đã được cài sẵn theo chuẩn thực tế.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -639,7 +639,7 @@ export function ProfitCalcView({
                     className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono"
                   />
                   <span className="absolute right-3 top-1.5 text-slate-400">
-                    % + {input.paymentGatewayFixedFee}$
+                    % + {input.paymentGatewayFixedFee} {input.currency}
                   </span>
                 </div>
               </div>
@@ -825,7 +825,10 @@ export function ProfitCalcView({
                 {base.breakEvenCPA > 0 ? `≤ ${fmtMoney(base.breakEvenCPA, input.currency)}` : 'Lỗ vốn'}
               </div>
               <p className={`text-[11px] ${base.breakEvenCPA > 0 ? 'text-emerald-800/80' : 'text-rose-700/90'}`}>
-                ROAS tối thiểu: <strong>{base.breakEvenROAS !== null ? `${base.breakEvenROAS}x` : '—'}</strong> · vượt CPA này là lỗ
+                ROAS hòa vốn: <strong>{base.breakEvenROAS !== null ? `${base.breakEvenROAS}x` : '—'}</strong>
+                {base.breakEvenROASNetSales != null && base.breakEvenROASNetSales !== base.breakEvenROAS && (
+                  <> · Net (trừ VAT/hoàn): <strong>{base.breakEvenROASNetSales}x</strong></>
+                )}
               </p>
             </div>
 
@@ -890,7 +893,7 @@ export function ProfitCalcView({
               3. Kiểm tra độ bền lợi nhuận theo 3 kịch bản (Giá bán giữ nguyên)
             </h2>
             <span className="text-[11px] text-slate-500">
-              So sánh khi chi phí xưởng/ship/hoàn biến động ±10%
+              Thận trọng (+15% COGS, +25% ship, +3% hoàn) vs Tích cực (-10% COGS/ship, -1.5% hoàn)
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">

@@ -2,7 +2,7 @@ import { withApi, preflight } from '../../../lib/auth';
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { generateCsv } from '@crh/connectors';
-import { buildNicheRadar, rankOpportunityCandidates } from '@crh/analysis';
+import { buildNicheRadar, isAddOnListing, rankOpportunityCandidates } from '@crh/analysis';
 import { RANK_SIGNAL_META } from '@crh/shared';
 import { buildAnalysisWorkbook } from '../../../lib/analysis-workbook';
 
@@ -16,9 +16,16 @@ async function GETHandler(req: Request) {
     if (type === 'analysis_xlsx') {
       const workspace = workspaceId ? await dbRepository.getWorkspaceById(workspaceId) : null;
       const [allProducts, stores] = await Promise.all([dbRepository.getProducts(workspaceId, { includeDemo }), dbRepository.getStores(workspaceId)]);
-      // Optional ?storeIds=a,b limits the file to chosen stores (products without a store are left out then).
+      const includeArchived = searchParams.get('includeArchived') === '1';
+      const archivedIds = new Set(stores.filter((s) => s.isArchived).map((s) => s.id));
+      // Optional ?storeIds=a,b limits the file to chosen stores; otherwise match Dashboard by excluding add-ons and archived stores.
       const selected = new Set((searchParams.get('storeIds') || '').split(',').map((id) => id.trim()).filter(Boolean));
-      const products = selected.size ? allProducts.filter((p) => p.storeId && selected.has(p.storeId)) : allProducts;
+      const products = allProducts.filter((p) => {
+        if (isAddOnListing(p.title, p.category)) return false;
+        if (selected.size) return Boolean(p.storeId && selected.has(p.storeId));
+        if (!includeArchived && p.storeId && archivedIds.has(p.storeId)) return false;
+        return true;
+      });
       const body = await buildAnalysisWorkbook({ workspaceName: workspace?.name || 'Workspace', products, stores });
       const day = new Date().toISOString().slice(0, 10);
       const safeName = (workspace?.name || 'workspace').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();

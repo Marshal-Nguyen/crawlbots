@@ -492,6 +492,9 @@ function directionOf(
   d7: number | null,
   d14: number | null
 ): 'improving' | 'declining' | 'stable' | 'unknown' {
+  // Catch sharp recent reversals: if 7d looks positive (+10) but the last 3d crashed (-10+), do not report "improving".
+  if (d7 !== null && d3 !== null && d7 > 0 && d3 <= -5) return 'declining';
+  if (d7 !== null && d3 !== null && d7 < 0 && d3 >= 5) return 'improving';
   const lead = d7 ?? d3 ?? d14 ?? d1;
   if (lead === null) return 'unknown';
   if (lead > 0) return 'improving';
@@ -511,7 +514,7 @@ export function classifyRankSignal(
 ): { signal: RankSignalType; reason: string } {
   const topR = Math.max(1, thresholds.topRankThreshold ?? 50);
   const topTR = Math.max(1, thresholds.topTrendingThreshold ?? 50);
-  const { rCurrent, trCurrent, rDelta3d, rDelta7d } = params;
+  const { rCurrent, trCurrent, rDelta3d, rDelta7d, trDelta7d } = params;
 
   if (rCurrent === null && trCurrent === null) {
     return {
@@ -521,26 +524,32 @@ export function classifyRankSignal(
   }
 
   const isLowTR = trCurrent !== null && trCurrent <= topTR;
+  const isBreakoutTR =
+    trCurrent !== null &&
+    trCurrent <= Math.round(topTR * 1.5) &&
+    trDelta7d !== null &&
+    trDelta7d >= 10;
   const isLowR = rCurrent !== null && rCurrent <= topR;
   const isBreakoutR =
     rCurrent !== null &&
     rCurrent <= Math.round(topR * 1.5) &&
     ((rDelta7d !== null && rDelta7d >= 10) || (rDelta3d !== null && rDelta3d >= 5));
 
-  if (isLowTR && (isLowR || isBreakoutR)) {
+  if ((isLowTR || isBreakoutTR) && (isLowR || isBreakoutR)) {
     return {
       signal: RankSignalType.WINNING,
       reason: isLowR
-        ? `Cả TR (#${trCurrent} ≤ #${topTR}) và R (#${rCurrent} ≤ #${topR}) đều thấp — nằm trong cả danh sách trending và bán chạy của store.`
-        : `TR thấp (#${trCurrent}) đi kèm R đang bứt tốc nhanh vào nhóm bán tốt (#${rCurrent}).`,
+        ? `Cả TR (#${trCurrent}) và R (#${rCurrent} ≤ #${topR}) đều mạnh — nằm trong nhóm vừa có lực đẩy xu hướng vừa bán chạy.`
+        : `TR mạnh (#${trCurrent}) đi kèm R đang bứt tốc nhanh vào nhóm bán tốt (#${rCurrent}).`,
     };
   }
 
-  if (isLowTR) {
+  if (isLowTR || isBreakoutTR) {
     return {
       signal: RankSignalType.EARLY_TREND,
-      reason:
-        rCurrent !== null
+      reason: isBreakoutTR && !isLowTR
+        ? `TR đang bứt tốc mạnh (+${trDelta7d} bậc trong 7 ngày lên #${trCurrent}) — tín hiệu xu hướng mới lên cần theo dõi.`
+        : rCurrent !== null
           ? `TR thấp (#${trCurrent} ≤ #${topTR}) nhưng R còn cao (#${rCurrent} > #${topR}) — mới là xu hướng quan tâm mẫu mã/creative, chưa xác nhận là SP Win.`
           : `TR thấp (#${trCurrent} ≤ #${topTR}) và chưa có R bán thực — tín hiệu xu hướng design/creative cần theo dõi thêm.`,
     };

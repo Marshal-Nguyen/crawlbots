@@ -108,11 +108,15 @@ export function parseMetaAndOpenGraph(html: string): Partial<ExtractedProductDat
       ? undefined
       : cleanedSiteName;
 
-  // Price meta tags
-  const rawAmount = getMeta(['product:price:amount', 'og:price:amount', 'product:sale_price:amount']);
-  const rawOriginalAmount = getMeta(['product:original_price:amount', 'og:price:standard_amount']);
+  // Price meta tags: prefer explicit sale_price over regular price:amount when both exist
+  const rawSaleMeta = getMeta(['product:sale_price:amount']);
+  const rawRegularMeta = getMeta(['product:price:amount', 'og:price:amount']);
+  const rawAmount = rawSaleMeta || rawRegularMeta;
+  const rawOriginalAmount =
+    getMeta(['product:original_price:amount', 'og:price:standard_amount']) ||
+    (rawSaleMeta && rawRegularMeta && rawSaleMeta !== rawRegularMeta ? rawRegularMeta : undefined);
   const currency = detectUnambiguousCurrency(
-    getMeta(['product:price:currency', 'og:price:currency', 'product:sale_price:currency'])
+    getMeta(['product:sale_price:currency', 'product:price:currency', 'og:price:currency'])
   );
 
   let salePrice: number | null = null;
@@ -161,6 +165,22 @@ export function parseMetaAndOpenGraph(html: string): Partial<ExtractedProductDat
         continue;
       }
       const dataPrice = $el.attr('data-price') || $el.attr('data-product-price');
+      // Handle WooCommerce / theme `<p class="price"><del>$69.99</del> <ins>$49.99</ins></p>` wrappers:
+      // split nested <del>/<s> into strikePrices and <ins> into activePrices instead of grabbing the crossed-out price!
+      const $del = $el.find('del, s').first();
+      const $ins = $el.find('ins').first();
+      if ($del.length > 0 || $ins.length > 0) {
+        if ($del.length > 0) {
+          const delHit = extractDomPriceFromText($del.text().trim());
+          if (delHit) strikePrices.push(delHit);
+        }
+        if ($ins.length > 0) {
+          const insHit = extractDomPriceFromText($ins.text().trim());
+          if (insHit) activePrices.push(insHit);
+        }
+        continue;
+      }
+
       const rawText = $el.text().trim();
       const hit = extractDomPriceFromText(rawText) ||
         (dataPrice ? extractDomPriceFromText(`${dataPrice} ${detectedCurrency || ''}`) : null);
@@ -238,20 +258,32 @@ export function extractUnifiedProduct(html: string, pageUrl?: string): Extracted
     '';
   const additionalImages =
     (jsonLdData?.additionalImages?.length ? jsonLdData.additionalImages : hydrationData?.additionalImages) || [];
+  // Keep salePrice, originalPrice, and currency coherent from the highest-priority layer that provided salePrice
+  const priceSource =
+    jsonLdData?.salePrice != null
+      ? jsonLdData
+      : hydrationData?.salePrice != null
+        ? hydrationData
+        : metaData.salePrice != null
+          ? metaData
+          : null;
   const currency =
+    priceSource?.currency ||
     jsonLdData?.currency ||
     hydrationData?.currency ||
     metaData.currency;
-  const salePrice =
-    jsonLdData?.salePrice ??
-    hydrationData?.salePrice ??
-    metaData.salePrice ??
-    null;
+  const salePrice = priceSource?.salePrice ?? null;
+  const rawOriginalPrice =
+    priceSource?.originalPrice ??
+    (jsonLdData?.originalPrice != null && (!jsonLdData.currency || !currency || jsonLdData.currency === currency)
+      ? jsonLdData.originalPrice
+      : hydrationData?.originalPrice != null && (!hydrationData.currency || !currency || hydrationData.currency === currency)
+        ? hydrationData.originalPrice
+        : metaData.originalPrice != null && (!metaData.currency || !currency || metaData.currency === currency)
+          ? metaData.originalPrice
+          : null);
   const originalPrice =
-    jsonLdData?.originalPrice ??
-    hydrationData?.originalPrice ??
-    metaData.originalPrice ??
-    null;
+    rawOriginalPrice != null && salePrice != null && rawOriginalPrice > salePrice ? rawOriginalPrice : null;
   const reviewCount = jsonLdData?.reviewCount || hydrationData?.reviewCount || 0;
   const reviewRating = jsonLdData?.reviewRating || hydrationData?.reviewRating || 0;
   const variants =

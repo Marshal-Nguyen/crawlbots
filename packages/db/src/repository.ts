@@ -33,6 +33,7 @@ import {
 import {
   calculateOpportunityScore,
   calculateThreeScenarios,
+  isAddOnListing,
   OpportunityScoreResult,
   ScoreCriteriaInput,
   ScoreWeightsInput,
@@ -65,6 +66,7 @@ export interface ProductsPageQuery {
     | 'variants_desc'
     | 'title_asc';
   includeDemo?: boolean;
+  excludeAddOns?: boolean;
 }
 
 export interface ProductsPageResult {
@@ -611,6 +613,9 @@ export class CommerceResearchRepository {
     if (query.includeDemo === false) {
       list = list.filter((p) => !p.isDemo && p.dataMode !== DataMode.DEMO);
     }
+    if (query.excludeAddOns) {
+      list = list.filter((p) => !isAddOnListing(p.title, p.category));
+    }
     if (query.storeId) {
       if (query.storeId === 'NONE') list = list.filter((p) => !p.storeId);
       else list = list.filter((p) => p.storeId === query.storeId);
@@ -838,6 +843,23 @@ export class CommerceResearchRepository {
         if (!record.niche && item.product.niche) {
           updates.niche = item.product.niche;
         }
+        if (!record.storeId && item.product.storeId) {
+          updates.storeId = item.product.storeId;
+          if (!record.storeName && item.product.storeName) updates.storeName = item.product.storeName;
+        }
+        if (record.salePrice == null && item.product.salePrice != null) {
+          updates.salePrice = item.product.salePrice;
+        }
+        if (record.originalPrice == null && item.product.originalPrice != null) {
+          updates.originalPrice = item.product.originalPrice;
+        }
+        if (!record.imageUrl && item.product.imageUrl) {
+          updates.imageUrl = item.product.imageUrl;
+        }
+        if ((!record.reviewCount || record.reviewCount === 0) && (item.product.reviewCount || 0) > 0) {
+          updates.reviewCount = item.product.reviewCount;
+          if (item.product.reviewRating) updates.reviewRating = item.product.reviewRating;
+        }
         if (item.product.occasions?.length) {
           const merged = Array.from(new Set([...(record.occasions || []), ...item.product.occasions]));
           if (merged.length !== (record.occasions?.length || 0)) {
@@ -848,19 +870,21 @@ export class CommerceResearchRepository {
           record = (await this.updateProduct(record.id, updates, recordedBy)) || record;
         }
         savedIds.push(record.id);
-        snapEntries.push({
-          productId: record.id,
-          snapshots: [
-            {
-              observedAt: nowIso,
-              trendingRank: item.trendingRank,
-              rankScope: RankScope.NICHE,
-              rankSource: item.rankSource,
-              notes: item.notes,
-              dataMode: DataMode.OBSERVED,
-            },
-          ],
-        });
+        if (item.trendingRank != null) {
+          snapEntries.push({
+            productId: record.id,
+            snapshots: [
+              {
+                observedAt: nowIso,
+                trendingRank: item.trendingRank,
+                rankScope: RankScope.NICHE,
+                rankSource: item.rankSource,
+                notes: item.notes,
+                dataMode: DataMode.OBSERVED,
+              },
+            ],
+          });
+        }
       }
     }
 
@@ -1261,13 +1285,18 @@ export class CommerceResearchRepository {
   ): Promise<{ scannedAds: number; linkedProducts: number; linkedStores: number }> {
     const wsProducts = this.products.filter((p) => p.workspaceId === workspaceId);
     const wsStores = this.stores.filter((s) => s.workspaceId === workspaceId);
-    const productByUrlKey = new Map<string, Product>();
+    const productsByUrlKey = new Map<string, Product[]>();
     for (const p of wsProducts) {
       const key = canonicalProductUrlKey(p.url);
-      if (key && !productByUrlKey.has(key)) productByUrlKey.set(key, p);
+      if (!key) continue;
+      const list = productsByUrlKey.get(key) || [];
+      list.push(p);
+      productsByUrlKey.set(key, list);
     }
     const storeByHost = new Map<string, Store>();
-    for (const s of wsStores) {
+    // Prefer active (non-archived) stores over archived duplicates on the same domain
+    const orderedStores = [...wsStores].sort((a, b) => Number(Boolean(a.isArchived)) - Number(Boolean(b.isArchived)));
+    for (const s of orderedStores) {
       const host = (s.domain || extractNormalizedHost(s.url) || '').toLowerCase().replace(/^www\./, '');
       if (host && !storeByHost.has(host)) storeByHost.set(host, s);
     }
@@ -1286,7 +1315,9 @@ export class CommerceResearchRepository {
 
       if (!nextProductId && ad.landingUrl) {
         const key = canonicalProductUrlKey(ad.landingUrl);
-        const match = key ? productByUrlKey.get(key) : undefined;
+        const candidates = key ? productsByUrlKey.get(key) : undefined;
+        const adMarket = String(ad.country || '').toUpperCase();
+        const match = candidates?.find((c) => adMarket && (c.market || '').toUpperCase() === adMarket) || candidates?.[0];
         if (match) {
           nextProductId = match.id;
           if (!nextStoreId && match.storeId) nextStoreId = match.storeId;
@@ -1619,7 +1650,7 @@ export class CommerceResearchRepository {
     const record: CostScenarioRecord = {
       ...input,
       sellingPrice: (input as any).sellingPrice ?? input.grossProductRevenue ?? 0,
-      productCostCOGS: (input as any).productCostCOGS ?? input.cogsPerUnit ?? 0,
+      productCostCOGS: (input as any).productCostCOGS ?? input.cogsPerUnit,
       inboundFreightPerUnit: (input as any).inboundFreightPerUnit ?? input.inboundShippingPerUnit ?? 0,
       warehouseFulfillmentFee: (input as any).warehouseFulfillmentFee ?? input.fulfillmentFeePerOrder ?? 0,
       outboundShippingCost: (input as any).outboundShippingCost ?? input.outboundShippingPerOrder ?? 0,
@@ -1904,25 +1935,58 @@ export class CommerceResearchRepository {
       }
       const idx = this.products.findIndex((p) => p.id === existing.id);
       const current = this.products[idx];
-      this.products[idx] = {
-        ...current,
-        brand: current.brand || item.brand,
-        niche: current.niche || item.niche,
-        category: current.category && current.category !== 'General' ? current.category : item.category || current.category,
-        description: current.description || item.description,
-        imageUrl: current.imageUrl || item.imageUrl,
-        additionalImages: current.additionalImages?.length ? current.additionalImages : item.additionalImages || [],
-        variants: variants.length ? variants : current.variants,
-        ...currentRanksOf(current),
-        sourceId: current.sourceId || item.sourceId,
-        sourceUpdatedAt: item.sourceUpdatedAt || current.sourceUpdatedAt,
-        // Keep the earliest launch date seen: a republish must not make an old product look new.
-        sourcePublishedAt: earliestIso(current.sourcePublishedAt, item.sourcePublishedAt),
-        sourceTags: item.sourceTags?.length ? item.sourceTags : current.sourceTags || [],
-        storeId: current.storeId || store?.id,
-        storeName: current.storeName || store?.name,
-        updatedAt: new Date().toISOString(),
-      };
+      const nextBrand = current.brand || item.brand;
+      const nextNiche = current.niche || item.niche;
+      const nextCategory = current.category && current.category !== 'General' ? current.category : item.category || current.category;
+      const nextDescription = current.description || item.description;
+      const nextImageUrl = current.imageUrl || item.imageUrl;
+      const nextAdditionalImages = current.additionalImages?.length ? current.additionalImages : item.additionalImages || [];
+      const nextVariants = variants.length ? variants : current.variants;
+      const nextRanks = currentRanksOf(current);
+      const nextSourceId = current.sourceId || item.sourceId;
+      const nextSourceUpdatedAt = item.sourceUpdatedAt || current.sourceUpdatedAt;
+      const nextSourcePublishedAt = earliestIso(current.sourcePublishedAt, item.sourcePublishedAt);
+      const nextSourceTags = item.sourceTags?.length ? item.sourceTags : current.sourceTags || [];
+      const nextStoreId = current.storeId || store?.id;
+      const nextStoreName = current.storeName || store?.name;
+
+      const metaChanged =
+        nextBrand !== current.brand ||
+        nextNiche !== current.niche ||
+        nextCategory !== current.category ||
+        nextDescription !== current.description ||
+        nextImageUrl !== current.imageUrl ||
+        nextSourceId !== current.sourceId ||
+        nextSourceUpdatedAt !== current.sourceUpdatedAt ||
+        nextSourcePublishedAt !== current.sourcePublishedAt ||
+        nextStoreId !== current.storeId ||
+        nextStoreName !== current.storeName ||
+        nextRanks.salesRank !== current.salesRank ||
+        nextRanks.trendingRank !== current.trendingRank ||
+        (variants.length > 0 && JSON.stringify(nextVariants) !== JSON.stringify(current.variants)) ||
+        (item.sourceTags?.length ? JSON.stringify(nextSourceTags) !== JSON.stringify(current.sourceTags || []) : false);
+
+      if (changed || alwaysSnapshot || metaChanged) {
+        this.products[idx] = {
+          ...current,
+          brand: nextBrand,
+          niche: nextNiche,
+          category: nextCategory,
+          description: nextDescription,
+          imageUrl: nextImageUrl,
+          additionalImages: nextAdditionalImages,
+          variants: nextVariants,
+          ...nextRanks,
+          sourceId: nextSourceId,
+          sourceUpdatedAt: nextSourceUpdatedAt,
+          // Keep the earliest launch date seen: a republish must not make an old product look new.
+          sourcePublishedAt: nextSourcePublishedAt,
+          sourceTags: nextSourceTags,
+          storeId: nextStoreId,
+          storeName: nextStoreName,
+          updatedAt: changed || alwaysSnapshot ? new Date().toISOString() : current.updatedAt,
+        };
+      }
       return { product: this.products[idx], outcome: changed ? 'changed' : 'unchanged' };
     }
     const product = await this.createProduct(ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).parse({
@@ -2012,8 +2076,27 @@ export class CommerceResearchRepository {
     const previous=this.products.find(product=>product.workspaceId===workspaceId&&product.sourceId===data.sourceId&&product.dataMode===DataMode.COMPANY_ACCOUNT);
     if(previous){
       if(previous.sourceUpdatedAt===data.sourceUpdatedAt)return previous;
-      const updated=await this.updateProduct(previous.id,data,'Shopify Sync');
-      if(data.salePrice!=null)await this.addProductObservation(previous.id,{salePrice:data.salePrice,currency:data.currency,collectionMethod:'connector',sourceMethod:'shopify_admin_api',dataMode:DataMode.COMPANY_ACCOUNT,recordedBy:'Shopify Sync'},workspaceId);
+      // Only update catalog fields from Shopify; preserve historical observations, workflowState, decisionLog & completenessScore.
+      const catalogUpdates: Partial<Product> = {
+        title: data.title,
+        brand: data.brand || previous.brand,
+        category: data.category || previous.category,
+        description: data.description || previous.description,
+        url: data.url,
+        canonicalUrl: data.canonicalUrl || data.url,
+        sourceUpdatedAt: data.sourceUpdatedAt,
+        imageUrl: data.imageUrl || previous.imageUrl,
+        market: data.market,
+        currency: data.currency,
+        salePrice: data.salePrice,
+        originalPrice: data.originalPrice,
+        variants: data.variants?.length ? data.variants : previous.variants,
+      };
+      const updated=await this.updateProduct(previous.id,catalogUpdates,'Shopify Sync');
+      if(data.salePrice!=null){
+        const withObs=await this.addProductObservation(previous.id,{salePrice:data.salePrice,originalPrice:data.originalPrice??null,currency:data.currency,collectionMethod:'connector',sourceMethod:'shopify_admin_api',dataMode:DataMode.COMPANY_ACCOUNT,recordedBy:'Shopify Sync'},workspaceId);
+        if(withObs)return withObs;
+      }
       return updated!;
     }
     return this.createProduct(data,'connector','Shopify Sync');

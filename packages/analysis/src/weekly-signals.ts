@@ -1,6 +1,7 @@
 import type { Product, Store } from '@crh/shared';
 import { resolveCurrentRank } from '@crh/shared';
 import { computeProductFacets, OCCASION_LABELS, RECIPIENT_LABELS } from './product-facets';
+import { isAddOnListing } from './product-group';
 
 /*
  * What changed in the competitor set over the last week, and where several competitors are
@@ -82,9 +83,11 @@ export function buildWeeklySignals(products: Product[], stores: Store[], options
   const minStores = options.minStores ?? 2;
   const minClimb = options.minClimb ?? 3;
 
-  const ownIds = new Set(stores.filter((s) => s.isOwnStore).map((s) => s.id));
+  const excludedStoreIds = new Set(stores.filter((s) => s.isOwnStore || s.isArchived).map((s) => s.id));
   const storeName = new Map(stores.map((s) => [s.id, s.name]));
-  const rival = products.filter((p) => p.storeId && !ownIds.has(p.storeId));
+  const rival = products.filter(
+    (p) => p.storeId && !excludedStoreIds.has(p.storeId) && !isAddOnListing(p.title, p.category)
+  );
 
   const launchTs = (p: Product) => launchTimestamp(p, now);
 

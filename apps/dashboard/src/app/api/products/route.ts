@@ -62,7 +62,9 @@ async function GETHandler(req: Request) {
         if (archived.length > 0) excludeStoreIds = archived;
       }
 
-      const needsComputedFacets = Boolean(group || occasion || recipient || onlyPersonalised);
+      const needsComputedFacets = Boolean(
+        group || occasion || recipient || onlyPersonalised || onlyRanked || sort === 'r_best' || sort === 'tr_best'
+      );
       if (!needsComputedFacets) {
         const pageResult = await dbRepository.getProductsPage(workspaceId, {
           page,
@@ -80,13 +82,11 @@ async function GETHandler(req: Request) {
           priceMax,
           sort,
           includeDemo: false,
+          excludeAddOns,
         });
-        const items = excludeAddOns
-          ? pageResult.items.filter((p) => !isAddOnListing(p.title, p.category))
-          : pageResult.items;
         return NextResponse.json({
           success: true,
-          data: items,
+          data: pageResult.items,
           pagination: {
             page: pageResult.page,
             limit: pageResult.limit,
@@ -112,8 +112,9 @@ async function GETHandler(req: Request) {
         if (onlyWithVariants && (p.variants?.length || 0) === 0) return false;
         if (onlyShortlist && (!p.workflowState || p.workflowState === ResearchWorkflowState.DISCOVERED || p.workflowState === ResearchWorkflowState.REJECT)) return false;
         if (onlyRanked) {
-          const r = resolveCurrentRank(p.observations, 'salesRank').value;
-          const tr = resolveCurrentRank(p.observations, 'trendingRank').value;
+          const hasObs = (p.observations?.length ?? 0) > 0;
+          const r = hasObs ? resolveCurrentRank(p.observations, 'salesRank').value : (p.salesRank ?? null);
+          const tr = hasObs ? resolveCurrentRank(p.observations, 'trendingRank').value : (p.trendingRank ?? null);
           if (r === null && tr === null) return false;
         }
         if (priceMin !== null && !(p.salePrice != null && p.salePrice >= priceMin)) return false;
@@ -136,23 +137,44 @@ async function GETHandler(req: Request) {
         return true;
       });
 
+      const reliableRank = (p: (typeof list)[number], field: 'salesRank' | 'trendingRank') => {
+        const hasObs = (p.observations?.length ?? 0) > 0;
+        const val = hasObs ? resolveCurrentRank(p.observations, field).value : (p[field] ?? null);
+        return typeof val === 'number' && Number.isFinite(val) && val >= 1 ? val : null;
+      };
+      const cmpAscNullLast = (a: number | null | undefined, b: number | null | undefined) => {
+        if (a == null && b == null) return 0;
+        if (a == null) return 1;
+        if (b == null) return -1;
+        return a - b;
+      };
+      const cmpDescNullLast = (a: number | null | undefined, b: number | null | undefined) => {
+        if (a == null && b == null) return 0;
+        if (a == null) return 1;
+        if (b == null) return -1;
+        return b - a;
+      };
+
       const updatedTs = (p: (typeof list)[number]) => Date.parse(p.observations?.[0]?.observedAt || p.updatedAt || '') || 0;
-      const launchTs = (p: (typeof list)[number]) => Date.parse(p.sourcePublishedAt || '') || -Infinity;
+      const launchTs = (p: (typeof list)[number]) => {
+        const parsed = Date.parse(p.sourcePublishedAt || '');
+        return Number.isFinite(parsed) ? parsed : null;
+      };
       const discountOf = (p: (typeof list)[number]) =>
         p.originalPrice && p.salePrice != null && p.originalPrice > p.salePrice ? 1 - p.salePrice / p.originalPrice : 0;
 
       list = [...list].sort((a, b) => {
         switch (sort) {
           case 'launch_newest':
-            return launchTs(b) - launchTs(a) || updatedTs(b) - updatedTs(a);
+            return cmpDescNullLast(launchTs(a), launchTs(b)) || updatedTs(b) - updatedTs(a);
           case 'tr_best':
-            return (resolveCurrentRank(a.observations, 'trendingRank').value ?? Infinity) - (resolveCurrentRank(b.observations, 'trendingRank').value ?? Infinity);
+            return cmpAscNullLast(reliableRank(a, 'trendingRank'), reliableRank(b, 'trendingRank')) || updatedTs(b) - updatedTs(a);
           case 'r_best':
-            return (resolveCurrentRank(a.observations, 'salesRank').value ?? Infinity) - (resolveCurrentRank(b.observations, 'salesRank').value ?? Infinity);
+            return cmpAscNullLast(reliableRank(a, 'salesRank'), reliableRank(b, 'salesRank')) || updatedTs(b) - updatedTs(a);
           case 'price_asc':
-            return (a.salePrice ?? Infinity) - (b.salePrice ?? Infinity);
+            return cmpAscNullLast(a.salePrice, b.salePrice);
           case 'price_desc':
-            return (b.salePrice ?? -1) - (a.salePrice ?? -1);
+            return cmpDescNullLast(a.salePrice, b.salePrice);
           case 'discount_desc':
             return discountOf(b) - discountOf(a);
           case 'variants_desc':

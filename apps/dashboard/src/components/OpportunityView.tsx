@@ -658,17 +658,45 @@ export function OpportunityView({
               const pct = Math.max(0, Math.min(100, (result.score / 5) * 100));
               const r = 42;
               const circ = 2 * Math.PI * r;
-              const strokeHex = result.score >= 4 ? '#159B69' : result.score >= 3 ? '#D9941A' : '#E24D2E';
+              const rec = result.recommendation;
+              const strokeHex =
+                rec === 'strong_candidate'
+                  ? '#159B69'
+                  : rec === 'promising'
+                    ? '#D9941A'
+                    : '#E24D2E';
+              const boxClass =
+                rec === 'strong_candidate'
+                  ? 'bg-emerald-50/60 border-emerald-200'
+                  : rec === 'promising'
+                    ? 'bg-amber-50/60 border-amber-200'
+                    : 'bg-rose-50/60 border-rose-200';
+              const pillClass =
+                rec === 'strong_candidate'
+                  ? 'bg-emerald-600 text-white'
+                  : rec === 'promising'
+                    ? 'bg-amber-500 text-white'
+                    : rec === 'high_risk'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-coral-500 text-white';
+              const badgeText =
+                rec === 'strong_candidate'
+                  ? 'Nên làm / Test ngay'
+                  : rec === 'promising'
+                    ? 'Cân nhắc test ngân sách nhỏ'
+                    : rec === 'high_risk'
+                      ? 'Cảnh báo rủi ro cao (IP / Pháp lý)'
+                      : 'Nên bỏ qua / tìm mẫu khác';
+              const guidanceText =
+                rec === 'strong_candidate'
+                  ? 'Kèo mạnh (≥ 4.0): hãy chuyển sang Tính lợi nhuận để kiểm tra biên lời trước khi chạy Ads.'
+                  : rec === 'promising'
+                    ? 'Kèo tiềm năng (≥ 3.2): chỉ nên test nếu biên lợi nhuận tốt và có góc creative khác biệt.'
+                    : rec === 'high_risk'
+                      ? 'Điểm An toàn / Rủi ro ≤ 2.0: dù tổng điểm cao, sản phẩm có rủi ro bản quyền, hoàn trả hoặc vi phạm chính sách Ads — cần rà soát kỹ trước khi chạy.'
+                      : 'Kèo yếu (< 3.2): rủi ro cao hoặc biên mỏng, nên ưu tiên sản phẩm khác trong Radar.';
               return (
-              <div
-                className={`text-center p-5 rounded-2xl border space-y-2.5 ${
-                  result.score >= 4
-                    ? 'bg-emerald-50/60 border-emerald-200'
-                    : result.score >= 3
-                      ? 'bg-amber-50/60 border-amber-200'
-                      : 'bg-rose-50/60 border-rose-200'
-                }`}
-              >
+              <div className={`text-center p-5 rounded-2xl border space-y-2.5 ${boxClass}`}>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                   Tổng điểm cơ hội
                 </div>
@@ -696,29 +724,11 @@ export function OpportunityView({
                     <span className="text-[10px] font-mono text-slate-500 mt-0.5">/ 5.0</span>
                   </div>
                 </div>
-                <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-                    result.score >= 4
-                      ? 'bg-emerald-600 text-white'
-                      : result.score >= 3
-                        ? 'bg-amber-500 text-white'
-                        : 'bg-coral-500 text-white'
-                  }`}
-                >
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${pillClass}`}>
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden />
-                  {result.score >= 4
-                    ? 'Nên làm / Test ngay'
-                    : result.score >= 3
-                      ? 'Cân nhắc test ngân sách nhỏ'
-                      : 'Nên bỏ qua / tìm mẫu khác'}
+                  {badgeText}
                 </div>
-                <p className="text-[11px] text-slate-600 pt-1">
-                  {result.score >= 4
-                    ? 'Kèo mạnh: hãy chuyển sang Tính lợi nhuận để kiểm tra biên lời trước khi chạy Ads.'
-                    : result.score >= 3
-                      ? 'Kèo trung bình: chỉ nên test nếu biên lợi nhuận tốt và có góc creative khác biệt.'
-                      : 'Kèo yếu: rủi ro cao hoặc biên mỏng, nên ưu tiên sản phẩm khác trong Radar.'}
-                </p>
+                <p className="text-[11px] text-slate-600 pt-1">{guidanceText}</p>
               </div>
               );
             })() : (

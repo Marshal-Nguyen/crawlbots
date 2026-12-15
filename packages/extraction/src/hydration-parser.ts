@@ -65,7 +65,13 @@ export function detectUnambiguousCurrency(raw: string | undefined | null): strin
 export function parseLocalePrice(raw: unknown): number {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
   if (typeof raw !== 'string') return NaN;
-  const text = raw.replace(/[^0-9.,]/g, '');
+  const trimmed = raw.trim();
+  if (!trimmed) return NaN;
+  // Reject explicit negative amounts (e.g. "-10.00") instead of stripping '-' into +10.
+  if (/^\s*[-−]\s*[$€£¥₫]?\s*\d/.test(trimmed)) return NaN;
+  // If string is a price range like "$19.99 - $29.99", parse only the first price token instead of concatenating digits.
+  const rangeFirst = trimmed.split(/\s*(?:[-–—~]|to)\s+/i)[0] || trimmed;
+  const text = rangeFirst.replace(/[^0-9.,]/g, '');
   if (!text) return NaN;
 
   // European comma decimal: "12,99" or "1.299,50"
@@ -493,7 +499,38 @@ export function parseHydrationProduct(html: string): Partial<ExtractedProductDat
     // 1. Direct JSON script tags (__NEXT_DATA__, __NUXT_DATA__, type="application/json")
     if (type === 'application/json' || id === '__NEXT_DATA__' || id === '__NUXT_DATA__') {
       const parsed = safeParseJsonOrDoubleJson(raw);
-      if (parsed) considerRoot(parsed);
+      if (parsed) {
+        // Shopify Liquid `{{ product | json }}` scripts store integer cents (e.g. 2999 for $29.99).
+        // Normalize cents -> decimal currency units before scoring so prices are never inflated 100x.
+        const maybeShopifyCents = (obj: unknown): unknown => {
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+          const rec = obj as Record<string, unknown>;
+          const hasShopifyShape =
+            typeof rec.handle === 'string' &&
+            Array.isArray(rec.variants) &&
+            rec.variants.length > 0 &&
+            (typeof rec.featured_image === 'string' || typeof rec.published_at === 'string' || 'price_min' in rec);
+          if (!hasShopifyShape) return obj;
+          const cur = String(rec.currency || '').toUpperCase();
+          if (['VND', 'JPY', 'KRW', 'IDR'].includes(cur)) return obj;
+          const intPrice = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 100;
+          const variantInts = (rec.variants as any[]).every((v) => v && intPrice(v.price));
+          if (!variantInts && !intPrice(rec.price)) return obj;
+          return {
+            ...rec,
+            ...(intPrice(rec.price) ? { price: (rec.price as number) / 100 } : {}),
+            ...(intPrice(rec.compare_at_price) ? { compare_at_price: (rec.compare_at_price as number) / 100 } : {}),
+            ...(intPrice(rec.price_min) ? { price_min: (rec.price_min as number) / 100 } : {}),
+            ...(intPrice(rec.price_max) ? { price_max: (rec.price_max as number) / 100 } : {}),
+            variants: (rec.variants as any[]).map((v) => ({
+              ...v,
+              ...(intPrice(v.price) ? { price: v.price / 100 } : {}),
+              ...(intPrice(v.compare_at_price) ? { compare_at_price: v.compare_at_price / 100 } : {}),
+            })),
+          };
+        };
+        considerRoot(maybeShopifyCents(parsed));
+      }
       if (state.best && state.best.score >= 100) break;
       continue;
     }

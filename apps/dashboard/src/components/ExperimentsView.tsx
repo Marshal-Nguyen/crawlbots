@@ -540,20 +540,22 @@ export function ExperimentsView({
     }
   };
 
-  // Portfolio Aggregates
+  // Portfolio Aggregates (filtered to dominant currency so USD + VND are never summed together)
   const portfolio = useMemo(() => {
     let spend = 0;
     let revenue = 0;
     let orders = 0;
     let scaling = 0;
     let active = 0;
-    const dominantCur = experiments[0]?.currency || defaultCurrency;
+    const dominantCur = (defaultCurrency || experiments[0]?.currency || 'USD').toUpperCase();
     for (const e of experiments) {
+      if (e.status === 'continue') scaling++;
+      if (e.status === 'testing' || e.status === 'continue') active++;
+      const expCur = (e.currency || dominantCur).toUpperCase();
+      if (expCur !== dominantCur) continue;
       spend += e.currentSpend || 0;
       revenue += e.currentRevenue || 0;
       orders += e.currentOrders || 0;
-      if (e.status === 'continue') scaling++;
-      if (e.status === 'testing' || e.status === 'continue') active++;
     }
     const blendedRoas = spend > 0 ? revenue / spend : null;
     return { spend, revenue, orders, scaling, active, blendedRoas, currency: dominantCur };

@@ -46,6 +46,7 @@ export interface RankedProductCandidate {
   salePrice?: number | null;
   score: number | null;
   opportunityScore: number | null;
+  recommendation?: OpportunityScoreResult['recommendation'];
   status: 'complete' | 'incomplete' | 'unassessed';
   statusLabel?: string;
   isComplete: boolean;
@@ -79,9 +80,14 @@ export function calculateOpportunityScore(
   const rawCreative = customWeights?.creative ?? OPPORTUNITY_WEIGHTS.creative;
   const rawRisk = customWeights?.risk ?? OPPORTUNITY_WEIGHTS.risk;
 
-  // Gracefully handle both whole-number percentages (e.g. 25, 20... sum = 100) and decimal fractions (0.25, 0.20... sum = 1.0)
-  const rawSum = rawDemand + rawMargin + rawSourcing + rawDifferentiation + rawCreative + rawRisk;
-  const isPercent = rawSum > 1.5;
+  const rawValues = [rawDemand, rawMargin, rawSourcing, rawDifferentiation, rawCreative, rawRisk];
+  const hasInvalidRawWeight = rawValues.some((v) => !Number.isFinite(v) || v < 0);
+  // Treat as decimal fractions ONLY when every weight <= 1 AND at least one is non-integer or sum <= 1.05
+  // (prevents [0,0,0,0,1,0] meaning 1% from passing as 100%, and prevents 1.6 from reading as 2%).
+  const rawSum = rawValues.reduce((a, b) => a + b, 0);
+  const allAtMostOne = rawValues.every((v) => v <= 1);
+  const hasFractionalWeight = rawValues.some((v) => v > 0 && v < 1);
+  const isPercent = !allAtMostOne || (!hasFractionalWeight && rawSum > 0);
   const divisor = isPercent ? 100 : 1;
 
   const weights = {
@@ -104,6 +110,7 @@ export function calculateOpportunityScore(
 
   const totalWeightRaw = keys.reduce((acc, k) => acc + weights[k], 0);
   const totalWeightPercent = Math.round(totalWeightRaw * 100);
+  const weightsValid = !hasInvalidRawWeight && Math.abs(totalWeightRaw - 1.0) <= 0.002;
 
   const missingCriteria: OpportunityScoreResult['missingCriteria'] = [];
   const breakdown: OpportunityScoreResult['breakdown'] = {} as any;
@@ -116,8 +123,8 @@ export function calculateOpportunityScore(
     const weight = weights[key];
     const weightPercent = Math.round(weight * 100);
 
-    // Note: 0 is a valid intentional score (0/5), distinct from null/undefined!
-    if (val === null || val === undefined || Number.isNaN(val)) {
+    // Note: 0 is a valid intentional score (0/5), distinct from null/undefined/NaN/Infinity!
+    if (val === null || val === undefined || typeof val !== 'number' || !Number.isFinite(val)) {
       missingCriteria.push({
         key,
         name: CRITERIA_NAMES[key],
@@ -136,18 +143,20 @@ export function calculateOpportunityScore(
       breakdown[key] = {
         score: clampedScore,
         weightPercent,
-        contribution: Math.round((contribution + Number.EPSILON) * 100) / 100,
+        contribution: Math.round(contribution * 100 + 1e-9) / 100,
       };
     }
   }
 
-  const coveragePercent =
+  const rawCoverage =
     totalWeightRaw > 0 ? Math.round((totalWeightEvaluated / totalWeightRaw) * 100) : 0;
+  // Never show 100% coverage when any criterion is still missing (e.g. a 0-weight criterion).
+  const coveragePercent = missingCriteria.length > 0 ? Math.min(99, rawCoverage) : rawCoverage;
 
   const formulaText =
     'Điểm cơ hội (0–5) = Σ (Điểm tiêu chí_i × Trọng số_i), chỉ tính khi đầy đủ 6/6 tiêu chí (Coverage = 100%). Không biến null thành 0.';
 
-  if (totalWeightPercent !== 100) {
+  if (!weightsValid) {
     return {
       status: 'invalid_weights',
       isComplete: false,
@@ -179,7 +188,7 @@ export function calculateOpportunityScore(
     };
   }
 
-  const finalScore = Math.round((weightedSum + Number.EPSILON) * 100) / 100;
+  const finalScore = Math.max(0, Math.min(5, Math.round(weightedSum * 100 + 1e-9) / 100));
 
   let recommendation: OpportunityScoreResult['recommendation'] = 'needs_work';
   if (input.risk !== null && input.risk <= 2.0) {
@@ -270,8 +279,9 @@ export function rankOpportunityCandidates(
         salePrice: product.salePrice,
         score: sc.result.score,
         opportunityScore: sc.result.score,
+        recommendation: sc.result.recommendation,
         status: 'complete',
-        statusLabel: 'Đã hoàn tất (100%)',
+        statusLabel: sc.result.recommendation === 'high_risk' ? 'Rủi ro cao (cần cảnh báo)' : 'Đã hoàn tất (100%)',
         isComplete: true,
         coveragePercent: sc.result.coveragePercent,
         completenessPercent: sc.result.coveragePercent,
@@ -310,6 +320,10 @@ export function rankOpportunityCandidates(
   }
 
   completed.sort((a, b) => {
+    // High-risk items (risk <= 2.0) must never outrank safe, viable candidates.
+    const aRisk = a.recommendation === 'high_risk' ? 1 : 0;
+    const bRisk = b.recommendation === 'high_risk' ? 1 : 0;
+    if (aRisk !== bRisk) return aRisk - bRisk;
     if ((b.score ?? 0) !== (a.score ?? 0)) {
       return (b.score ?? 0) - (a.score ?? 0);
     }
@@ -323,7 +337,10 @@ export function rankOpportunityCandidates(
     if (b.coveragePercent !== a.coveragePercent) {
       return b.coveragePercent - a.coveragePercent;
     }
-    return b.completenessScore - a.completenessScore;
+    if (b.completenessScore !== a.completenessScore) {
+      return b.completenessScore - a.completenessScore;
+    }
+    return a.product.title.localeCompare(b.product.title);
   });
 
   const rankedCandidates: RankedProductCandidate[] = completed.map((item, idx) => ({

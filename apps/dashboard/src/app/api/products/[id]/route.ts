@@ -49,7 +49,8 @@ async function PATCHHandler(
   try {
     const { id } = await params;
     const body = await req.json();
-    if (!body.workspaceId || !await dbRepository.getProductById(id, body.workspaceId)) return NextResponse.json({ success: false, error: 'Không tìm thấy sản phẩm trong workspace.' }, { status: 404 });
+    const existingProduct = body.workspaceId ? await dbRepository.getProductById(id, body.workspaceId) : null;
+    if (!existingProduct) return NextResponse.json({ success: false, error: 'Không tìm thấy sản phẩm trong workspace.' }, { status: 404 });
 
     if (body.action === 'add_observation') {
       if (typeof body.salePrice !== 'number' || !Number.isFinite(body.salePrice) || body.salePrice < 0) return NextResponse.json({ success: false, error: 'Giá quan sát không hợp lệ.' }, { status: 400 });
@@ -63,7 +64,7 @@ async function PATCHHandler(
         {
           salePrice: Number(body.salePrice),
           originalPrice: body.originalPrice == null || body.originalPrice === '' ? null : Number(body.originalPrice),
-          currency: body.currency || 'USD',
+          currency: body.currency || existingProduct.currency || 'USD',
           availability: body.availability || 'unknown',
           offerText: body.offerText || null,
           salesRank: toRank(body.salesRank),

@@ -117,13 +117,15 @@ export function parseJsonLd(html: string): Partial<ExtractedProductData> | null 
                 offerList.push(entry);
               }
             }
+            let chosenInStock = false;
             for (const offer of offerList) {
               const specs = Array.isArray(offer.priceSpecification)
                 ? offer.priceSpecification
                 : offer.priceSpecification && typeof offer.priceSpecification === 'object'
                   ? [offer.priceSpecification]
                   : [];
-              let specSale: number | null = null;
+              let specSaleExplicit: number | null = null;
+              let specRegular: number | null = null;
               let specList: number | null = null;
               let specCurr: string | undefined;
               for (const spec of specs) {
@@ -134,23 +136,30 @@ export function parseJsonLd(html: string): Partial<ExtractedProductData> | null 
                 const pType = String(spec.priceType || '');
                 if (/ListPrice|StrikethroughPrice/i.test(pType)) {
                   if (specList === null || val > specList) specList = val;
-                } else if (specSale === null) {
-                  specSale = val;
+                } else if (/SalePrice/i.test(pType)) {
+                  specSaleExplicit = val;
+                } else if (specRegular === null) {
+                  specRegular = val;
                 }
+              }
+              const specSale = specSaleExplicit ?? specRegular;
+              if (specSaleExplicit !== null && specRegular !== null && specRegular > specSaleExplicit && specList === null) {
+                specList = specRegular;
               }
 
               const directPrice = parseLocalePrice(offer.price ?? offer.lowPrice ?? offer.highPrice);
               const priceVal = !Number.isNaN(directPrice) ? directPrice : (specSale ?? NaN);
               const offerCurr = offer.priceCurrency || specCurr;
-              if (offerCurr) currency = offerCurr;
+              const isAvailable = offer.availability ? !/OutOfStock|SoldOut|Discontinued/i.test(String(offer.availability)) : true;
 
-              if (!Number.isNaN(priceVal)) {
-                if (salePrice === null) {
-                  salePrice = priceVal;
-                }
-              }
-              if (specList !== null && salePrice !== null && specList > salePrice && originalPrice === null) {
-                originalPrice = specList;
+              // Pair (salePrice, originalPrice, currency) from the SAME offer; prefer in-stock offers over out-of-stock.
+              if (!Number.isNaN(priceVal) && (salePrice === null || (!chosenInStock && isAvailable))) {
+                salePrice = priceVal;
+                if (offerCurr) currency = offerCurr;
+                originalPrice = specList !== null && specList > priceVal ? specList : null;
+                chosenInStock = isAvailable;
+              } else if (!currency && offerCurr) {
+                currency = offerCurr;
               }
 
               if (offer.name || offer.sku) {
@@ -159,7 +168,7 @@ export function parseJsonLd(html: string): Partial<ExtractedProductData> | null 
                   sku: offer.sku,
                   price: !Number.isNaN(priceVal) ? priceVal : null,
                   currency: offerCurr || currency,
-                  isAvailable: offer.availability ? !/OutOfStock|SoldOut|Discontinued/i.test(String(offer.availability)) : true,
+                  isAvailable,
                 });
               }
             }

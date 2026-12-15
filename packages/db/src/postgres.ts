@@ -116,11 +116,11 @@ const loadPlans: Record<string, LoadPlan> = {
   addProductObservation: write({ products: { id: 0 } }),
   recordRankSnapshots: write({ products: { id: 0 } }),
   recordRankSnapshotsBatch: write({ products: { workspace: 1, id: [0, 'productId'] } }),
-  createAd: write({ workspaces: { id: dataWs }, stores: { id: [0, 'storeId'] }, products: { id: [0, 'productId'] }, ads: 'append' }),
+  createAd: write({ workspaces: { id: dataWs }, stores: { workspace: dataWs }, products: { workspace: dataWs }, ads: 'append' }),
   updateAd: write({ ads: { id: 0 } }, ['adVerificationHistory']),
   deleteAd: write({ ads: { id: 0 } }, ['adVerificationHistory']),
-  upsertObservedAd: write({ workspaces: { id: dataWs }, stores: { id: [0, 'storeId'] }, products: { id: [0, 'productId'] }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
-  upsertObservedAdsBatch: write({ workspaces: { id: dataWs }, stores: { id: [0, 'storeId'] }, products: { id: [0, 'productId'] }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
+  upsertObservedAd: write({ workspaces: { id: dataWs }, stores: { workspace: dataWs }, products: { workspace: dataWs }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
+  upsertObservedAdsBatch: write({ workspaces: { id: dataWs }, stores: { workspace: dataWs }, products: { workspace: dataWs }, ads: { workspace: dataWs } }, ['adVerificationHistory']),
   saveScorecard: write({ workspaces: { id: 0 }, scorecards: { productId: 1 } }),
   saveCostScenario: write({ workspaces: { id: 0 }, costScenarios: { productId: 1 } }),
   createExperiment: write({ workspaces: { id: dataWs }, products: { id: [0, 'productId'] }, experiments: 'append' }),
@@ -455,13 +455,16 @@ export async function relinkWorkspaceAdsInPostgres(
     const needsLink = adRows.some((r) => (!r.payload?.productId || !r.payload?.storeId) && r.payload?.landingUrl);
     if (!needsLink) return { scannedAds, linkedProducts: 0, linkedStores: 0 };
 
-    const prodRows = (await tx`SELECT id, payload->>'url' AS url, payload->>'storeId' AS store_id FROM crh_records WHERE kind='products' AND workspace_id=${workspaceId}`) as unknown as Array<{ id: string; url: string | null; store_id: string | null }>;
-    const storeRows = (await tx`SELECT id, payload->>'domain' AS domain, payload->>'url' AS url FROM crh_records WHERE kind='stores' AND workspace_id=${workspaceId}`) as unknown as Array<{ id: string; domain: string | null; url: string | null }>;
+    const prodRows = (await tx`SELECT id, payload->>'url' AS url, payload->>'storeId' AS store_id, payload->>'market' AS market FROM crh_records WHERE kind='products' AND workspace_id=${workspaceId} ORDER BY updated_at DESC, id ASC`) as unknown as Array<{ id: string; url: string | null; store_id: string | null; market: string | null }>;
+    const storeRows = (await tx`SELECT id, payload->>'domain' AS domain, payload->>'url' AS url, COALESCE((payload->>'isArchived')::boolean, false) AS is_archived FROM crh_records WHERE kind='stores' AND workspace_id=${workspaceId} ORDER BY COALESCE((payload->>'isArchived')::boolean, false) ASC, updated_at DESC, id ASC`) as unknown as Array<{ id: string; domain: string | null; url: string | null; is_archived: boolean }>;
 
-    const productByKey = new Map<string, { id: string; storeId: string | null }>();
+    const productsByKey = new Map<string, Array<{ id: string; storeId: string | null; market: string }>>();
     for (const p of prodRows) {
       const key = canonicalProductUrlKey(p.url);
-      if (key && !productByKey.has(key)) productByKey.set(key, { id: p.id, storeId: p.store_id });
+      if (!key) continue;
+      const list = productsByKey.get(key) || [];
+      list.push({ id: p.id, storeId: p.store_id, market: (p.market || '').toUpperCase() });
+      productsByKey.set(key, list);
     }
     const storeByHost = new Map<string, string>();
     for (const s of storeRows) {
@@ -482,7 +485,9 @@ export async function relinkWorkspaceAdsInPostgres(
 
       if (!nextProductId) {
         const key = canonicalProductUrlKey(ad.landingUrl);
-        const match = key ? productByKey.get(key) : undefined;
+        const candidates = key ? productsByKey.get(key) : undefined;
+        const adMarket = String(ad.country || '').toUpperCase();
+        const match = candidates?.find((c) => adMarket && c.market === adMarket) || candidates?.[0];
         if (match) {
           nextProductId = match.id;
           if (!nextStoreId && match.storeId) nextStoreId = match.storeId;
@@ -546,8 +551,31 @@ export async function queryProductsPageInPostgres(
   const limit = Math.min(200, Math.max(1, Math.floor(Number(query.limit) || 48)));
   const conditions = [sql`kind = 'products'`, sql`workspace_id = ${workspaceId}`];
 
+  const numRe = '^-?[0-9]+(\\.[0-9]+)?$';
+  const isoRe = '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T|[[:space:]])[0-9]{2}:[0-9]{2}';
+
   if (query.includeDemo === false) {
     conditions.push(sql`COALESCE((payload->>'isDemo')::boolean, false) = false AND COALESCE(payload->>'dataMode', '') <> 'demo'`);
+  }
+  if (query.excludeAddOns) {
+    // Mirrors packages/analysis/src/product-group.ts:isAddOnListing so SQL totals match Client & Overview exactly.
+    conditions.push(sql`NOT (
+      btrim(COALESCE(payload->>'title', '')) <> '' AND (
+        btrim(COALESCE(payload->>'title', '')) ~* '^[[:alpha:][:digit:]&'' ]{0,30}\\yoptions?([[:space:]]*&[[:space:]]*[[:alpha:]]+)?$'
+        OR btrim(COALESCE(payload->>'title', '')) ~* '^(sizes?|add[- ]?ons?|upgrade|tip|donation)$'
+        OR btrim(COALESCE(payload->>'title', '')) ~* '^[[:alpha:] ]{0,20}(shipping|package|order|route)[[:space:]]+(protection|insurance)$'
+        OR (
+          btrim(COALESCE(payload->>'title', '')) ~* '\\y(priority|express|rush)[[:space:]]+(shipping|processing)\\y'
+          AND btrim(COALESCE(payload->>'title', '')) ~* '\\y(arrives?|in time|extra care)\\y'
+        )
+        OR (
+          btrim(COALESCE(payload->>'title', '')) ~* 'gift[[:space:]]?card$'
+          AND array_length(regexp_split_to_array(btrim(COALESCE(payload->>'title', '')), '[[:space:]]+'), 1) <= 5
+          AND btrim(COALESCE(payload->>'title', '')) !~* '(holder|money|cash)'
+        )
+        OR btrim(COALESCE(payload->>'category', '')) ~* '^gift[[:space:]]?cards?$'
+      )
+    )`);
   }
   if (query.storeId) {
     if (query.storeId === 'NONE') {
@@ -567,7 +595,7 @@ export async function queryProductsPageInPostgres(
   }
   if (query.onlyDiscounted) {
     conditions.push(
-      sql`(payload->>'originalPrice') IS NOT NULL AND (payload->>'salePrice') IS NOT NULL AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric`
+      sql`COALESCE(payload->>'originalPrice', '') ~ ${numRe} AND COALESCE(payload->>'salePrice', '') ~ ${numRe} AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric`
     );
   }
   if (query.onlyWithVariants) {
@@ -575,7 +603,7 @@ export async function queryProductsPageInPostgres(
   }
   if (query.onlyRanked) {
     conditions.push(
-      sql`(NULLIF(payload->>'salesRank', '') IS NOT NULL OR NULLIF(payload->>'trendingRank', '') IS NOT NULL)`
+      sql`(COALESCE(payload->>'salesRank', '') ~ ${numRe} OR COALESCE(payload->>'trendingRank', '') ~ ${numRe})`
     );
   }
   if (query.onlyShortlist) {
@@ -584,10 +612,10 @@ export async function queryProductsPageInPostgres(
     );
   }
   if (query.priceMin != null && Number.isFinite(query.priceMin)) {
-    conditions.push(sql`NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'salePrice')::numeric >= ${query.priceMin}`);
+    conditions.push(sql`COALESCE(payload->>'salePrice', '') ~ ${numRe} AND (payload->>'salePrice')::numeric >= ${query.priceMin}`);
   }
   if (query.priceMax != null && Number.isFinite(query.priceMax)) {
-    conditions.push(sql`NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'salePrice')::numeric <= ${query.priceMax}`);
+    conditions.push(sql`COALESCE(payload->>'salePrice', '') ~ ${numRe} AND (payload->>'salePrice')::numeric <= ${query.priceMax}`);
   }
   if (query.search && query.search.trim().length > 0) {
     const pattern = `%${query.search.trim().replace(/[%_\\]/g, '\\$&')}%`;
@@ -606,22 +634,22 @@ export async function queryProductsPageInPostgres(
   let orderBy;
   switch (query.sort) {
     case 'launch_newest':
-      orderBy = sql`NULLIF(payload->>'sourcePublishedAt', '') DESC NULLS LAST, updated_at DESC, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'sourcePublishedAt', '') ~ ${isoRe} THEN (payload->>'sourcePublishedAt')::timestamptz ELSE NULL END DESC NULLS LAST, updated_at DESC, id ASC`;
       break;
     case 'tr_best':
-      orderBy = sql`NULLIF(payload->>'trendingRank', '')::numeric ASC NULLS LAST, updated_at DESC, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'trendingRank', '') ~ ${numRe} THEN (payload->>'trendingRank')::numeric ELSE NULL END ASC NULLS LAST, updated_at DESC, id ASC`;
       break;
     case 'r_best':
-      orderBy = sql`NULLIF(payload->>'salesRank', '')::numeric ASC NULLS LAST, updated_at DESC, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'salesRank', '') ~ ${numRe} THEN (payload->>'salesRank')::numeric ELSE NULL END ASC NULLS LAST, updated_at DESC, id ASC`;
       break;
     case 'price_asc':
-      orderBy = sql`NULLIF(payload->>'salePrice', '')::numeric ASC NULLS LAST, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'salePrice', '') ~ ${numRe} THEN (payload->>'salePrice')::numeric ELSE NULL END ASC NULLS LAST, id ASC`;
       break;
     case 'price_desc':
-      orderBy = sql`NULLIF(payload->>'salePrice', '')::numeric DESC NULLS LAST, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'salePrice', '') ~ ${numRe} THEN (payload->>'salePrice')::numeric ELSE NULL END DESC NULLS LAST, id ASC`;
       break;
     case 'discount_desc':
-      orderBy = sql`CASE WHEN NULLIF(payload->>'originalPrice', '')::numeric > 0 AND NULLIF(payload->>'salePrice', '') IS NOT NULL AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric THEN 1 - ((payload->>'salePrice')::numeric / (payload->>'originalPrice')::numeric) ELSE 0 END DESC, updated_at DESC, id ASC`;
+      orderBy = sql`CASE WHEN COALESCE(payload->>'originalPrice', '') ~ ${numRe} AND COALESCE(payload->>'salePrice', '') ~ ${numRe} AND (payload->>'originalPrice')::numeric > 0 AND (payload->>'originalPrice')::numeric > (payload->>'salePrice')::numeric THEN 1 - ((payload->>'salePrice')::numeric / (payload->>'originalPrice')::numeric) ELSE 0 END DESC, updated_at DESC, id ASC`;
       break;
     case 'variants_desc':
       orderBy = sql`CASE WHEN jsonb_typeof(payload->'variants') = 'array' THEN jsonb_array_length(payload->'variants') ELSE 0 END DESC, updated_at DESC, id ASC`;

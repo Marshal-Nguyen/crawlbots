@@ -49,10 +49,17 @@ export async function discoverShopifyRankLists<T>(deps: {
   const index = await deps.fetchCollectionsIndex().catch(() => ({ status: 'error' as const, collections: [] }));
   if (index.status === 'rate_limited') return { rateLimited: true, sales: unknownList(), trend: unknownList() };
 
-  // The public index lists every published collection, so when it is readable it is the whole truth.
-  const indexAuthoritative = index.status === 'ok';
-  const picked = indexAuthoritative ? pickShopifyRankCollections(index.collections) : null;
-  const salesHandles = picked ? picked.bestSellerHandles : DEFAULT_SALES_HANDLES;
+  // The public index lists up to 250 published collections per page. Only treat it as exhaustive when < 250;
+  // on large POD stores with 250+ collections, a missing handle may live on page 2+ so we must NOT wipe existing ranks!
+  const indexTruncated = index.status === 'ok' && index.collections.length >= 250;
+  const indexAuthoritative = index.status === 'ok' && !indexTruncated;
+  const picked = index.status === 'ok' ? pickShopifyRankCollections(index.collections) : null;
+  const salesHandles =
+    picked && picked.bestSellerHandles.length > 0
+      ? picked.bestSellerHandles
+      : indexAuthoritative
+        ? []
+        : DEFAULT_SALES_HANDLES;
 
   let rateLimited = false;
   const readList = async (handles: string[]): Promise<RankListResult<T>> => {
@@ -74,7 +81,13 @@ export async function discoverShopifyRankLists<T>(deps: {
 
   const sales = await readList(salesHandles);
   if (rateLimited) return { rateLimited, sales: unknownList(), trend: unknownList() };
-  const trendHandles = (picked ? picked.trendingHandles : DEFAULT_TREND_HANDLES).filter((h) => h !== sales.handle);
+  const rawTrendHandles =
+    picked && picked.trendingHandles.length > 0
+      ? picked.trendingHandles
+      : indexAuthoritative
+        ? []
+        : DEFAULT_TREND_HANDLES;
+  const trendHandles = rawTrendHandles.filter((h) => h !== sales.handle);
   const trend = await readList(trendHandles);
   if (rateLimited) return { rateLimited, sales, trend: unknownList() };
   return { rateLimited: false, sales, trend };

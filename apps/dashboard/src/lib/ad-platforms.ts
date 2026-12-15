@@ -252,6 +252,7 @@ export async function syncRemoteCampaigns(
           ctr: Number(m.ctr) || 0,
           cpc: Number(m.cpc) || 0,
           orders: Number(m.complete_payment) || 0,
+          // TikTok Marketing API v1.3: `total_complete_payment_rate` is monetary Total Complete Payment Value (revenue), not a % rate.
           revenue: Number(m.total_complete_payment_rate) || 0,
           currency: defaultCurrency,
         });

@@ -11,6 +11,8 @@ export interface VelocityAdLike {
   sourceUrl?: string;
   activeDays?: number | null;
   sourceReportedStartAt?: string | null;
+  /** Optional observation status; paused/inactive/archived ads are excluded from live velocity by default. */
+  status?: string | null;
 }
 
 export type AdVelocityTier = 'multi_store_wave' | 'scaling_hot' | 'evergreen_proven' | 'early_test';
@@ -110,10 +112,14 @@ function jaccardOverlap(a: string[], b: string[]): number {
  */
 export function clusterAdsByVelocity(
   ads: VelocityAdLike[],
-  options: { nowMs?: number; maxAds?: number } = {}
+  options: { nowMs?: number; maxAds?: number; includeInactive?: boolean } = {}
 ): AdVelocityCluster[] {
   const nowMs = options.nowMs ?? Date.now();
-  const bounded = ads.slice(0, options.maxAds ?? 250);
+  const INACTIVE_STATUSES = new Set(['observed_inactive', 'not_seen', 'archived', 'paused', 'inactive']);
+  const liveAds = options.includeInactive
+    ? ads
+    : ads.filter((ad) => !ad.status || !INACTIVE_STATUSES.has(String(ad.status).toLowerCase()));
+  const bounded = liveAds.slice(0, options.maxAds ?? 1000);
   if (bounded.length === 0) return [];
 
   interface PreparedAd {
@@ -272,13 +278,13 @@ export function clusterAdsByVelocity(
       velocityTier = 'multi_store_wave';
       velocityLabel = 'Sóng đa shop cùng vít';
       reasonVi = `${uniqueAdvertisers} nhà quảng cáo độc lập đang cùng chạy ${totalAds} bản ads cho mẫu/thông điệp này${newAds7d > 0 ? ` (${newAds7d} mẫu mới mở ≤7 ngày)` : ''}.`;
-    } else if (newAds7d >= 2 || totalAds >= 3) {
+    } else if (totalAds >= 3 || (provenAds14dPlus >= 1 && newAds7d >= 2)) {
       velocityTier = 'scaling_hot';
       velocityLabel = 'Đang nhân bản Ads nóng';
       reasonVi =
-        newAds7d >= 2
-          ? `Tốc độ lên camp cao: ${newAds7d}/${totalAds} bản sao quảng cáo vừa bật trong 7 ngày gần nhất.`
-          : `Một nhà quảng cáo đang dồn ${totalAds} biến thể creative cho cùng sản phẩm/góc bán.`;
+        provenAds14dPlus >= 1 && newAds7d >= 2
+          ? `Đã có ${provenAds14dPlus} mẫu sống ≥14 ngày và tiếp tục nhân bản ${newAds7d} mẫu mới trong 7 ngày qua.`
+          : `Một nhà quảng cáo đang dồn ${totalAds} biến thể creative cho cùng sản phẩm/góc bán${newAds7d > 0 ? ` (${newAds7d} mẫu mới ≤7 ngày)` : ''}.`;
     } else if (provenAds14dPlus >= 1) {
       velocityTier = 'evergreen_proven';
       velocityLabel = 'Ads sống bền (≥14 ngày)';

@@ -62,37 +62,57 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
   const stores = new Map(input.stores.map((s) => [s.id, s]));
   const products = [...input.products].sort((a, b) => storeLabel(a, stores).localeCompare(storeLabel(b, stores)) || a.title.localeCompare(b.title));
   const isOwn = (p: Product) => !!(p.storeId && stores.get(p.storeId)?.isOwnStore);
-  const ownNames = new Set(products.filter(isOwn).map((p) => storeLabel(p, stores)));
+  // Deduplicate store names case-insensitively so Excel COUNTIFS/SUMIFS (case-insensitive) always match JS cached values.
+  const canonicalStoreName = new Map<string, string>();
+  const resolvedStoreLabel = (p: Product) => {
+    const raw = storeLabel(p, stores);
+    const key = raw.toLowerCase();
+    const existing = canonicalStoreName.get(key);
+    if (existing) return existing;
+    canonicalStoreName.set(key, raw);
+    return raw;
+  };
+  for (const p of products) resolvedStoreLabel(p);
+
+  const ownNames = new Set(products.filter(isOwn).map((p) => resolvedStoreLabel(p)));
   // Company stores first, so every comparison reads left to right from the baseline.
-  const storeNames = Array.from(new Set(products.map((p) => storeLabel(p, stores)))).sort((a, b) => Number(ownNames.has(b)) - Number(ownNames.has(a)));
+  const storeNames = Array.from(new Set(products.map((p) => resolvedStoreLabel(p)))).sort(
+    (a, b) => Number(ownNames.has(b)) - Number(ownNames.has(a))
+  );
   const hasOwn = ownNames.size > 0;
 
   /*
    * Cached results. Every formula cell also stores the value it evaluates to, because Excel's Protected View
    * (the default for downloaded files), Google Drive / Quick Look previews and phone viewers show the stored
-   * value and never recalculate. Without it every derived price cell opens empty. The numbers below follow
-   * the formulas' own rules (blank cells ignored by SUMIFS/MINIFS, MINIFS of nothing = 0); a test checks
-   * each cached value against the formula evaluated by an Excel-compatible engine.
+   * value and never recalculate. Formulas join on product.id (UUID, column W/H/J) instead of URL so query
+   * strings (?, *, ~) never trigger Excel wildcards and >255-char URLs never fail with #VALUE!.
    */
   const variantPrice = (v: Product['variants'][number]) => v.salePrice ?? (v as { price?: number | null }).price ?? null;
-  const variantsByUrl = new Map<string, { rows: number; prices: number[] }>();
-  const recordsByUrl = new Map<string, number>();
+  const variantsById = new Map<string, { rows: number; prices: number[] }>();
+  const recordsById = new Map<string, number>();
   for (const p of products) {
-    const entry = variantsByUrl.get(p.url) ?? { rows: 0, prices: [] };
-    for (const v of p.variants || []) { entry.rows++; const price = variantPrice(v); if (price != null) entry.prices.push(price); }
-    variantsByUrl.set(p.url, entry);
-    recordsByUrl.set(p.url, (recordsByUrl.get(p.url) ?? 0) + (p.observations?.length ?? 0));
+    const entry = { rows: 0, prices: [] as number[] };
+    for (const v of p.variants || []) {
+      entry.rows++;
+      const price = variantPrice(v);
+      if (price != null) entry.prices.push(price);
+    }
+    variantsById.set(p.id, entry);
+    recordsById.set(p.id, p.observations?.length ?? 0);
   }
   const stat = new Map(products.map((p) => {
-    const sale = p.salePrice ?? 0;
-    const variants = variantsByUrl.get(p.url)!;
-    const discount: number | '' = p.originalPrice != null && p.originalPrice > sale ? 1 - sale / p.originalPrice : '';
+    const variants = variantsById.get(p.id)!;
+    // Discount only when BOTH salePrice and originalPrice are present and originalPrice > salePrice (never coerce null salePrice to 0).
+    const discount: number | '' =
+      p.salePrice != null && p.originalPrice != null && p.originalPrice > p.salePrice
+        ? 1 - p.salePrice / p.originalPrice
+        : '';
     return [p, {
       discount,
       variantCount: variants.rows,
-      variantMin: variants.rows === 0 ? '' as const : variants.prices.length ? Math.min(...variants.prices) : 0,
-      variantMax: variants.rows === 0 ? '' as const : variants.prices.length ? Math.max(...variants.prices) : 0,
-      priceRecords: recordsByUrl.get(p.url) ?? 0,
+      variantMin: variants.prices.length ? Math.min(...variants.prices) : ('' as const),
+      variantMax: variants.prices.length ? Math.max(...variants.prices) : ('' as const),
+      priceRecords: recordsById.get(p.id) ?? 0,
     }];
   }));
   const aggregate = (rows: Product[]) => {
@@ -101,17 +121,20 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     const discounts = rows.map((p) => stat.get(p)!.discount).filter((d): d is number => typeof d === 'number' && d > 0);
     return {
       count: rows.length,
-      // Products without a price are left out, as on the dashboard (not counted as 0).
+      // Products without a price are left out (never counted as 0 in avg, min, or max).
       avg: prices.length ? sum / prices.length : ('' as const),
-      min: rows.length ? (prices.length ? Math.min(...prices) : 0) : ('' as const),
-      max: rows.length ? (prices.length ? Math.max(...prices) : 0) : ('' as const),
+      min: prices.length ? Math.min(...prices) : ('' as const),
+      max: prices.length ? Math.max(...prices) : ('' as const),
       onSale: discounts.length,
       onSaleShare: rows.length ? discounts.length / rows.length : ('' as const),
       avgDiscount: discounts.length ? discounts.reduce((a, b) => a + b, 0) / discounts.length : ('' as const),
       multiVariant: rows.filter((p) => stat.get(p)!.variantCount > 1).length,
     };
   };
-  const ownAgg = aggregate(products.filter(isOwn));
+  const ownProducts = products.filter(isOwn);
+  const ownCurrencies = Array.from(new Set(ownProducts.map((p) => (p.currency || 'USD').toUpperCase())));
+  const ownCurrencyLabel = ownCurrencies.join(', ');
+  const ownAgg = aggregate(ownProducts);
   const F = (formula: string, result: number | string) => ({ formula, result }) as ExcelJS.CellFormulaValue;
 
   const wb = new ExcelJS.Workbook();
@@ -127,7 +150,7 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
   const historySheet = wb.addWorksheet(SHEETS.history);
   const sourceSheet = wb.addWorksheet(SHEETS.sources);
 
-  // ---- Sản phẩm (A..U) ----
+  // ---- Sản phẩm (A..W) ----
   const productColumns: Column[] = [
     { header: 'Store', key: 'store', width: 18 },
     { header: 'Tên miền', key: 'domain', width: 20 },
@@ -151,15 +174,19 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     { header: 'URL', key: 'url', width: 40 },
     { header: 'Ảnh', key: 'image', width: 30 },
     { header: 'Store của công ty', key: 'own', width: 10 },
+    { header: 'Mã SP', key: 'productId', width: 14 },
   ];
   styleTable(productSheet, productColumns, products.length, 4);
   products.forEach((p, i) => {
     const r = i + 2;
-    const obs = p.observations || [];
+    const obs = [...(p.observations || [])].sort(
+      (a, b) => (Date.parse(b.observedAt || '') || 0) - (Date.parse(a.observedAt || '') || 0)
+    );
     const latest = obs[0];
+    const earliest = obs[obs.length - 1];
     const st = stat.get(p)!;
     const row = productSheet.addRow({
-      store: storeLabel(p, stores),
+      store: resolvedStoreLabel(p),
       domain: (() => { try { return new URL(p.url).hostname; } catch { return ''; } })(),
       group: classifyProductGroup(p.title, p.category),
       title: p.title,
@@ -167,26 +194,27 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
       category: p.category || '',
       salePrice: p.salePrice ?? null,
       originalPrice: p.originalPrice ?? null,
-      // Discount only when the store shows a higher compare-at price; blank otherwise so averages skip it.
-      discount: F(`IF(AND(ISNUMBER(H${r}),H${r}>G${r}),1-G${r}/H${r},"")`, st.discount),
-      variantMin: F(`IF(L${r}=0,"",MINIFS(${V('E')},${V('G')},T${r}))`, st.variantMin),
-      variantMax: F(`IF(L${r}=0,"",MAXIFS(${V('E')},${V('G')},T${r}))`, st.variantMax),
-      variantCount: F(`COUNTIFS(${V('G')},T${r})`, st.variantCount),
+      // Discount only when BOTH salePrice and originalPrice are numbers and originalPrice > salePrice.
+      discount: F(`IF(AND(ISNUMBER(G${r}),ISNUMBER(H${r}),H${r}>G${r}),1-G${r}/H${r},"")`, st.discount),
+      variantMin: F(`IF(COUNTIFS(${V('H')},W${r},${V('E')},"<>")=0,"",MINIFS(${V('E')},${V('H')},W${r}))`, st.variantMin),
+      variantMax: F(`IF(COUNTIFS(${V('H')},W${r},${V('E')},"<>")=0,"",MAXIFS(${V('E')},${V('H')},W${r}))`, st.variantMax),
+      variantCount: F(`COUNTIFS(${V('H')},W${r})`, st.variantCount),
       availability: latest?.availability === 'out_of_stock' ? 'Hết hàng' : latest?.availability === 'in_stock' ? 'Còn hàng' : 'Không rõ',
       currency: p.currency,
       market: p.market,
-      priceRecords: F(`COUNTIFS(${H('I')},T${r})`, st.priceRecords),
-      firstSeen: toDate(obs[obs.length - 1]?.observedAt || p.createdAt),
+      priceRecords: F(`COUNTIFS(${H('J')},W${r})`, st.priceRecords),
+      firstSeen: toDate(earliest?.observedAt || p.createdAt),
       lastSeen: toDate(latest?.observedAt || p.updatedAt),
       dataMode: p.dataMode === 'observed' ? 'Crawl' : p.dataMode === 'user_entered' ? 'Nhập tay' : p.dataMode,
       url: p.url ? { text: p.url, hyperlink: p.url } : '',
       image: p.imageUrl ? { text: 'Xem ảnh', hyperlink: p.imageUrl } : '',
       own: isOwn(p) ? 'Có' : 'Không',
+      productId: p.id,
     });
     for (const key of ['url', 'image']) row.getCell(key).font = { name: FONT, size: 10, color: { argb: 'FF0F766E' }, underline: true };
   });
 
-  // ---- Biến thể (A..G) ----
+  // ---- Biến thể (A..H) ----
   const variantRows = products.flatMap((p) => (p.variants || []).map((v) => ({ p, v })));
   styleTable(variantSheet, [
     { header: 'Store', key: 'store', width: 18 },
@@ -196,13 +224,14 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     { header: 'Giá', key: 'price', width: 11, numFmt: PRICE },
     { header: 'Còn hàng', key: 'available', width: 10 },
     { header: 'URL sản phẩm', key: 'url', width: 40 },
+    { header: 'Mã SP', key: 'productId', width: 14 },
   ], variantRows.length, 2);
   for (const { p, v } of variantRows) {
-    variantSheet.addRow({ store: storeLabel(p, stores), title: p.title, variant: v.title, sku: v.sku ? `${v.sku}` : '', price: variantPrice(v), available: v.isAvailable ? 'Có' : 'Không', url: p.url });
+    variantSheet.addRow({ store: resolvedStoreLabel(p), title: p.title, variant: v.title, sku: v.sku ? `${v.sku}` : '', price: variantPrice(v), available: v.isAvailable ? 'Có' : 'Không', url: p.url, productId: p.id });
   }
   variantSheet.getColumn('sku').numFmt = '@';
 
-  // ---- Lịch sử giá (A..I) ----
+  // ---- Lịch sử giá (A..J) ----
   const historyRows = products.flatMap((p) => (p.observations || []).map((o) => ({ p, o })));
   styleTable(historySheet, [
     { header: 'Store', key: 'store', width: 18 },
@@ -214,9 +243,10 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     { header: 'Ghi nhận bởi', key: 'by', width: 18 },
     { header: 'Ghi chú', key: 'notes', width: 36 },
     { header: 'URL sản phẩm', key: 'url', width: 40 },
+    { header: 'Mã SP', key: 'productId', width: 14 },
   ], historyRows.length, 2);
   for (const { p, o } of historyRows.sort((a, b) => Date.parse(a.o.observedAt) - Date.parse(b.o.observedAt))) {
-    historySheet.addRow({ store: storeLabel(p, stores), title: p.title, at: toDate(o.observedAt), salePrice: o.salePrice ?? null, originalPrice: o.originalPrice ?? null, availability: o.availability === 'out_of_stock' ? 'Hết hàng' : o.availability === 'in_stock' ? 'Còn hàng' : 'Không rõ', by: o.recordedBy || '', notes: o.notes || '', url: p.url });
+    historySheet.addRow({ store: resolvedStoreLabel(p), title: p.title, at: toDate(o.observedAt), salePrice: o.salePrice ?? null, originalPrice: o.originalPrice ?? null, availability: o.availability === 'out_of_stock' ? 'Hết hàng' : o.availability === 'in_stock' ? 'Còn hàng' : 'Không rõ', by: o.recordedBy || '', notes: o.notes || '', url: p.url, productId: p.id });
   }
 
   // ---- Tổng quan store: one row per store, every number a formula over 'Sản phẩm' ----
@@ -237,30 +267,44 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
   // Baseline: average price across all company stores, in its own labeled cell below the table.
   const baseRow = storeNames.length + 3;
   const baseCell = `$D$${baseRow}`;
+  const baseCurCell = `$B$${baseRow}`;
   storeNames.forEach((name, i) => {
     const r = i + 2;
-    const store = input.stores.find((s) => s.name === name);
-    const storeRows = products.filter((p) => storeLabel(p, stores) === name);
-    const currencies = Array.from(new Set(storeRows.map((p) => p.currency)));
+    const store = input.stores.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    const storeRows = products.filter((p) => resolvedStoreLabel(p) === name);
+    const currencies = Array.from(new Set(storeRows.map((p) => (p.currency || 'USD').toUpperCase())));
+    const curLabel = currencies.join(', ');
     const agg = aggregate(storeRows);
-    const vsOwn = ownAgg.avg === '' || agg.avg === '' ? '' : agg.avg / ownAgg.avg - 1;
+    const sameCurrency = !ownCurrencyLabel || curLabel === ownCurrencyLabel;
+    const vsOwn =
+      !sameCurrency || ownAgg.avg === '' || ownAgg.avg <= 0 || agg.avg === ''
+        ? ''
+        : agg.avg / ownAgg.avg - 1;
     summary.addRow({
       store: name,
-      currency: currencies.join(', '),
+      currency: curLabel,
       count: F(`COUNTIFS(${P('A')},$A${r})`, agg.count),
       avg: F(`IF(COUNTIFS(${P('A')},$A${r},${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('A')},$A${r})/COUNTIFS(${P('A')},$A${r},${P('G')},"<>"))`, agg.avg),
-      min: F(`IF(C${r}=0,"",MINIFS(${P('G')},${P('A')},$A${r}))`, agg.min),
-      max: F(`IF(C${r}=0,"",MAXIFS(${P('G')},${P('A')},$A${r}))`, agg.max),
+      min: F(`IF(COUNTIFS(${P('A')},$A${r},${P('G')},"<>")=0,"",MINIFS(${P('G')},${P('A')},$A${r}))`, agg.min),
+      max: F(`IF(COUNTIFS(${P('A')},$A${r},${P('G')},"<>")=0,"",MAXIFS(${P('G')},${P('A')},$A${r}))`, agg.max),
       onSale: F(`COUNTIFS(${P('A')},$A${r},${P('I')},">0")`, agg.onSale),
       onSaleShare: F(`IF(C${r}=0,"",G${r}/C${r})`, agg.onSaleShare),
       avgDiscount: F(`IF(G${r}=0,"",SUMIFS(${P('I')},${P('A')},$A${r},${P('I')},">0")/G${r})`, agg.avgDiscount),
       multiVariant: F(`COUNTIFS(${P('A')},$A${r},${P('L')},">1")`, agg.multiVariant),
       lastCrawl: toDate(store?.lastCollectedAt ?? null),
-      vsOwn: ownNames.has(name) ? 'Store công ty' : hasOwn ? F(`IF(OR(${baseCell}="",D${r}=""),"",D${r}/${baseCell}-1)`, vsOwn) : '',
+      vsOwn: ownNames.has(name)
+        ? 'Store công ty'
+        : hasOwn
+          ? F(`IF(OR(NOT(ISNUMBER(${baseCell})),${baseCell}<=0,NOT(ISNUMBER(D${r})),B${r}<>${baseCurCell}),"",D${r}/${baseCell}-1)`, vsOwn)
+          : '',
     });
   });
   summary.getCell(`A${baseRow}`).value = 'Giá TB các store của công ty';
   summary.getCell(`A${baseRow}`).font = { name: FONT, size: 10, bold: true };
+  if (hasOwn) {
+    summary.getCell(`B${baseRow}`).value = ownCurrencyLabel;
+    summary.getCell(`B${baseRow}`).font = { name: FONT, size: 10, bold: true };
+  }
   summary.getCell(`D${baseRow}`).value = hasOwn
     ? F(`IF(COUNTIFS(${P('V')},"Có",${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có")/COUNTIFS(${P('V')},"Có",${P('G')},"<>"))`, ownAgg.avg)
     : 'Chưa đánh dấu store của công ty';
@@ -311,7 +355,7 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
     for (const block of blocks) {
       const countCell = groups.getCell(r, block.col);
       const avgCell = groups.getCell(r, block.col + 1);
-      const agg = block.kind === 'base' ? baseAgg : aggregate(inGroup.filter((p) => storeLabel(p, stores) === block.label));
+      const agg = block.kind === 'base' ? baseAgg : aggregate(inGroup.filter((p) => resolvedStoreLabel(p) === block.label));
       if (block.kind === 'base') {
         countCell.value = F(`COUNTIFS(${P('V')},"Có",${P('C')},$A${r})`, agg.count);
         avgCell.value = F(`IF(COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>")=0,"",SUMIFS(${P('G')},${P('V')},"Có",${P('C')},$A${r})/COUNTIFS(${P('V')},"Có",${P('C')},$A${r},${P('G')},"<>"))`, agg.avg);
@@ -324,7 +368,11 @@ export async function buildAnalysisWorkbook(input: { workspaceName: string; prod
       if (block.kind === 'rival' && base) {
         const baseAvg = `$${groups.getColumn(base.col + 1).letter}${r}`;
         const cmp = groups.getCell(r, block.col + 2);
-        cmp.value = F(`IF(OR(${avgCell.address}="",${baseAvg}=""),"",${avgCell.address}/${baseAvg}-1)`, agg.avg === '' || baseAgg.avg === '' ? '' : agg.avg / baseAgg.avg - 1);
+        const cmpVal = agg.avg === '' || baseAgg.avg === '' || baseAgg.avg <= 0 ? '' : agg.avg / baseAgg.avg - 1;
+        cmp.value = F(
+          `IF(OR(NOT(ISNUMBER(${avgCell.address})),NOT(ISNUMBER(${baseAvg})),${baseAvg}<=0),"",${avgCell.address}/${baseAvg}-1)`,
+          cmpVal
+        );
         cmp.numFmt = '+0%;-0%;0%';
       }
     }
