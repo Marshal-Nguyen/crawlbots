@@ -7,7 +7,7 @@ export function middleware(request:NextRequest){
   response.headers.set('Content-Security-Policy',policy);response.headers.set('X-Content-Type-Options','nosniff');response.headers.set('Referrer-Policy','strict-origin-when-cross-origin');response.headers.set('X-Frame-Options','DENY');response.headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   const origin=request.headers.get('origin');
   if(origin&&(process.env.ALLOWED_EXTENSION_IDS||'').split(',').some(id=>origin===`chrome-extension://${id.trim()}`)){response.headers.set('Access-Control-Allow-Origin',origin);response.headers.set('Vary','Origin');}
-  if(process.env.NODE_ENV==='production')response.headers.set('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+  if(process.env.NODE_ENV==='production' && process.env.CRH_ALLOW_INSECURE_LAN_HTTP!=='1')response.headers.set('Strict-Transport-Security','max-age=31536000; includeSubDomains');
   return response;
 }
 export const config={matcher:['/((?!_next/static|_next/image|favicon.ico).*)']};

@@ -7,6 +7,7 @@
     "build": "pnpm -r run build",
     "dev": "pnpm --filter @crh/dashboard dev",
     "dev:worker": "pnpm --filter @crh/worker dev",
+    "start:mac": "bash scripts/start-mac.sh",
     "test": "vitest run",
     "lint": "pnpm -r run lint",
     "db:migrate": "pnpm --filter @crh/db migrate",

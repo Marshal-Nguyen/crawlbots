@@ -226,15 +226,29 @@ export function withPostgresPersistence<T extends object>(object: T): T {
             : workspace
               ? await tx`SELECT kind,id,payload FROM crh_records WHERE kind IN ${tx(loadedKinds)} AND workspace_id=${workspace}`
               : await tx`SELECT kind,id,payload FROM crh_records WHERE kind IN ${tx(loadedKinds)}`;
-          const runtime = await tx`SELECT key,value FROM crh_runtime`;
+          const needsRuntime = !readKinds || readKinds.length === 0;
+          const runtime = needsRuntime ? await tx`SELECT key,value FROM crh_runtime` : [];
           const state = target as Record<string, any>;
-          for (const kind of collections) {
-            state[kind] = loadedKinds.includes(kind) ? records.filter((row) => row.kind === kind).map((row) => row.payload) : [];
+          if (loadedKinds.length === 1) {
+            const onlyKind = loadedKinds[0];
+            for (const kind of collections) {
+              state[kind] = kind === onlyKind ? records.map((row) => row.payload) : [];
+            }
+          } else {
+            for (const kind of collections) {
+              state[kind] = loadedKinds.includes(kind) ? records.filter((row) => row.kind === kind).map((row) => row.payload) : [];
+            }
           }
-          for (const name of metadata) state[name] = runtime.find((row) => row.key === name)?.value ?? (name === 'workerHeartbeatAt' ? null : name === 'collectionAllowedHosts' ? [] : {});
+          if (needsRuntime) {
+            for (const name of metadata) state[name] = runtime.find((row) => row.key === name)?.value ?? (name === 'workerHeartbeatAt' ? null : name === 'collectionAllowedHosts' ? [] : {});
+          }
+          if (readKinds) {
+            // Read-only path: rows were freshly decoded from Postgres inside this transaction,
+            // so skip expensive diff-map JSON.stringify and redundant deep structuredClone.
+            return await method.apply(target, args);
+          }
           const previous = new Map(records.map((row) => [`${row.kind}/${row.id}`, JSON.stringify(row.payload)]));
           const result = await method.apply(target, args);
-          if (readKinds) return structuredClone(result);
           // Only diff/delete across loadedKinds so untouched collections are never affected.
           const kept = new Set(loadedKinds.flatMap((kind) => state[kind].map((entry: any) => `${kind}/${entry.id}`)));
           for (const row of records) {
