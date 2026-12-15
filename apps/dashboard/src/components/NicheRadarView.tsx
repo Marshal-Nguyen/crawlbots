@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ad,
   Experiment,
   NICHE_PRESETS,
   NicheDefinition,
+  NicheTrendIntel,
   Product,
   RANK_SCOPE_LABELS,
   RANK_SIGNAL_META,
@@ -18,13 +19,20 @@ import {
   buildNicheRadar,
   canonicalProductKey,
   classifyRankSignal,
+  clusterAdsByVelocity,
+  detectProductTrendPlatform,
+  isMultiPlatformTrendProduct,
+  matchesSmartNicheSubject,
+  type AdVelocityTier,
   type NicheProductEntry,
+  type TrendPlatformKind,
 } from '@crh/analysis';
 import { ModalDialog } from './ui/Drawer';
 import { NicheHunterDrawer, type NicheIngestResult } from './NicheHunterDrawer';
 import {
   Award,
   Calculator,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -62,11 +70,14 @@ export interface RankSnapshotPayload {
   notes?: string;
 }
 
+export type RadarDataTab = 'trend_products' | 'ads_velocity' | 'store_catalog';
+
 export interface NicheRadarLaunchIntent {
   nonce: number;
   openHunter?: boolean;
   signal?: string;
   niche?: string;
+  radarMode?: RadarDataTab;
 }
 
 interface NicheRadarViewProps {
@@ -84,7 +95,7 @@ interface NicheRadarViewProps {
   onDeleteNiche?: (nicheId: string) => Promise<void>;
   onUpdateNiche?: (
     nicheId: string,
-    updates: { name?: string; description?: string; keywords?: string[] }
+    updates: { name?: string; description?: string; keywords?: string[]; trendIntel?: NicheTrendIntel }
   ) => Promise<NicheDefinition | null>;
   onRanksRefreshed?: () => Promise<void>;
   onRecordRankSnapshots: (productId: string, snapshots: RankSnapshotPayload[]) => Promise<Product | null>;
@@ -279,6 +290,53 @@ function RankTimelineCell({
   );
 }
 
+const TREND_PLATFORM_META: Record<
+  Exclude<TrendPlatformKind, 'catalog'>,
+  { label: string; shortBadge: string; pillClass: string }
+> = {
+  etsy: {
+    label: 'Etsy',
+    shortBadge: '🟠 Etsy',
+    pillClass: 'bg-orange-50 text-orange-800 border-orange-200/90',
+  },
+  tiktok: {
+    label: 'TikTok Viral',
+    shortBadge: '🎵 TikTok',
+    pillClass: 'bg-rose-50 text-rose-800 border-rose-200/90',
+  },
+  shopify_d2c: {
+    label: 'Web D2C lẻ',
+    shortBadge: '🛍️ Web D2C',
+    pillClass: 'bg-emerald-50 text-emerald-800 border-emerald-200/90',
+  },
+  amazon: {
+    label: 'Amazon',
+    shortBadge: '📦 Amazon',
+    pillClass: 'bg-amber-50 text-amber-800 border-amber-200/90',
+  },
+  google_shopping: {
+    label: 'Google Shopping',
+    shortBadge: '🔎 Shopping',
+    pillClass: 'bg-sky-50 text-sky-800 border-sky-200/90',
+  },
+};
+
+function extractEngagementNumber(product: Product): number {
+  let score = typeof product.reviewCount === 'number' && product.reviewCount > 0 ? product.reviewCount : 0;
+  const desc = product.description || '';
+  const viewsMatch = desc.match(/([\d,]+)\s*(?:lượt xem|views)/i);
+  if (viewsMatch?.[1]) {
+    const parsed = Number(viewsMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(parsed) && parsed > score) score = parsed;
+  }
+  const reviewsMatch = desc.match(/([\d,]+)\s*đánh giá/i);
+  if (reviewsMatch?.[1]) {
+    const parsed = Number(reviewsMatch[1].replace(/,/g, ''));
+    if (Number.isFinite(parsed) && parsed > score) score = parsed;
+  }
+  return score;
+}
+
 const RANK_SOURCE_OPTIONS = [
   { value: 'manual', label: 'Nhập thủ công (Researcher)' },
   { value: 'shopify_best_selling', label: 'Shopify Best-Selling' },
@@ -313,7 +371,17 @@ export function NicheRadarView({
 }: NicheRadarViewProps) {
   const [hunterOpen, setHunterOpen] = useState(false);
   const [hunterInitialNiche, setHunterInitialNiche] = useState<NicheDefinition | null>(null);
-  const [selectedNiche, setSelectedNiche] = useState<string>('ALL');
+  const [selectedNiche, setSelectedNiche] = useState<string>(() =>
+    customNiches.length === 1 ? customNiches[0]!.name : 'ALL'
+  );
+  const [manualRadarMode, setManualRadarMode] = useState<RadarDataTab | null>(null);
+  const [trendPlatformFilter, setTrendPlatformFilter] = useState<'ALL' | Exclude<TrendPlatformKind, 'catalog'>>('ALL');
+  const [trendSortBy, setTrendSortBy] = useState<'rank' | 'engagement' | 'price_asc' | 'price_desc'>('rank');
+  const [adVelocityFilter, setAdVelocityFilter] = useState<'ALL' | AdVelocityTier>('ALL');
+  const [showAllWorkspaceAds, setShowAllWorkspaceAds] = useState(false);
+  const [smartCatalogFilter, setSmartCatalogFilter] = useState(true);
+  const [showIntelBrief, setShowIntelBrief] = useState(true);
+  const [refreshingIntel, setRefreshingIntel] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [selectedStoreId, setSelectedStoreId] = useState<string>('ALL');
   const [selectedSignal, setSelectedSignal] = useState<string>('ALL');
@@ -331,24 +399,87 @@ export function NicheRadarView({
   const [showGuide, setShowGuide] = useState(false);
   const PAGE_SIZE = 30;
 
+  const prevWorkspaceIdRef = useRef<string>(workspaceId);
+  const autoSelectedWsRef = useRef<string>(customNiches.length === 1 ? workspaceId : '');
+
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current !== workspaceId) {
+      prevWorkspaceIdRef.current = workspaceId;
+      autoSelectedWsRef.current = '';
+      setManualRadarMode(null);
+      setTrendPlatformFilter('ALL');
+      setAdVelocityFilter('ALL');
+      setShowAllWorkspaceAds(false);
+      setSmartCatalogFilter(true);
+      setSelectedGroup('ALL');
+      setSelectedStoreId('ALL');
+      setSelectedSignal('ALL');
+      setSearch('');
+      setPage(1);
+      if (customNiches.length === 1) {
+        setSelectedNiche(customNiches[0]!.name);
+        autoSelectedWsRef.current = workspaceId;
+      } else {
+        setSelectedNiche('ALL');
+      }
+      return;
+    }
+    if (autoSelectedWsRef.current !== workspaceId && selectedNiche === 'ALL' && customNiches.length === 1) {
+      setSelectedNiche(customNiches[0]!.name);
+      autoSelectedWsRef.current = workspaceId;
+    }
+  }, [workspaceId, customNiches, selectedNiche]);
+
+  const radar = useMemo(
+    () =>
+      buildNicheRadar(products, stores, ads, experiments, {
+        thresholds: { topRankThreshold, topTrendingThreshold },
+        customNiches,
+      }),
+    [products, stores, ads, experiments, topRankThreshold, topTrendingThreshold, customNiches]
+  );
+
   useEffect(() => {
     if (!launchIntent) return;
     if (launchIntent.openHunter) {
       setHunterInitialNiche(null);
       setHunterOpen(true);
     }
-    if (launchIntent.signal) {
-      setSelectedSignal(launchIntent.signal);
-      setPage(1);
-    }
     if (launchIntent.niche) {
       setSelectedNiche(launchIntent.niche);
+      autoSelectedWsRef.current = workspaceId;
       setSelectedGroup('ALL');
       setSelectedStoreId('ALL');
       setPage(1);
     }
+    if (launchIntent.radarMode) {
+      setManualRadarMode(launchIntent.radarMode);
+      setPage(1);
+    }
+    if (launchIntent.signal) {
+      setSelectedSignal(launchIntent.signal);
+      if (!launchIntent.radarMode) {
+        const targetScope = launchIntent.niche
+          ? radar.entries.filter((e) => e.niche === launchIntent.niche)
+          : selectedNiche === 'ALL'
+            ? radar.entries
+            : radar.entries.filter((e) => e.niche === selectedNiche);
+        const matchesSignal = (sig: RankSignalType) =>
+          launchIntent.signal === 'other'
+            ? sig === RankSignalType.WATCHLIST || sig === RankSignalType.UNTRACKED
+            : sig === launchIntent.signal;
+        const catalogHasSignal = targetScope.some(
+          (e) => !isMultiPlatformTrendProduct(e.product, e.metrics.rankSource) && matchesSignal(e.metrics.signal)
+        );
+        const trendHasSignal = targetScope.some(
+          (e) => isMultiPlatformTrendProduct(e.product, e.metrics.rankSource) && matchesSignal(e.metrics.signal)
+        );
+        setManualRadarMode(catalogHasSignal || !trendHasSignal ? 'store_catalog' : 'trend_products');
+      }
+      setPage(1);
+    }
     onLaunchIntentConsumed?.();
-  }, [launchIntent, onLaunchIntentConsumed]);
+  }, [launchIntent, onLaunchIntentConsumed, workspaceId, radar.entries, selectedNiche]);
 
   // Dual-Rank Snapshot Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -390,15 +521,6 @@ export function NicheRadarView({
   // Linked Ads Quick-Inspect Modal state
   const [adsModalEntry, setAdsModalEntry] = useState<NicheProductEntry | null>(null);
 
-  const radar = useMemo(
-    () =>
-      buildNicheRadar(products, stores, ads, experiments, {
-        thresholds: { topRankThreshold, topTrendingThreshold },
-        customNiches,
-      }),
-    [products, stores, ads, experiments, topRankThreshold, topTrendingThreshold, customNiches]
-  );
-
   const openHunter = (niche?: NicheDefinition | null) => {
     setHunterInitialNiche(niche || null);
     setHunterOpen(true);
@@ -409,22 +531,247 @@ export function NicheRadarView({
     [radar.niches, selectedNiche]
   );
 
-  // Scoped entries for the selected niche (used to compute quadrant counts & store breakdown)
+  const activeCustomNiche = useMemo(() => {
+    if (selectedNiche !== 'ALL') {
+      return customNiches.find((cn) => cn.name.trim().toLowerCase() === selectedNiche.trim().toLowerCase()) || null;
+    }
+    return customNiches.length === 1 ? customNiches[0]! : null;
+  }, [customNiches, selectedNiche]);
+
+  // Scoped entries for the selected niche
   const nicheEntries = useMemo(
     () => (selectedNiche === 'ALL' ? radar.entries : radar.entries.filter((e) => e.niche === selectedNiche)),
     [radar.entries, selectedNiche]
   );
 
+  // Separate Multi-Platform Trend Hunter items (Etsy/TikTok/Amazon/Shopping/D2C single) from whole-store Shopify crawls
+  const trendEntries = useMemo(
+    () =>
+      nicheEntries.map((entry) => ({
+        entry,
+        platform: detectProductTrendPlatform(entry.product, entry.metrics.rankSource),
+      })).filter((x): x is { entry: NicheProductEntry; platform: Exclude<TrendPlatformKind, 'catalog'> } => x.platform !== 'catalog'),
+    [nicheEntries]
+  );
+
+  const catalogEntries = useMemo(
+    () => nicheEntries.filter((e) => !isMultiPlatformTrendProduct(e.product, e.metrics.rankSource)),
+    [nicheEntries]
+  );
+
+  const activeNicheKeywords = useMemo(
+    () => activeCustomNiche?.keywords || activeNicheSummary?.keywords || [],
+    [activeCustomNiche, activeNicheSummary]
+  );
+
+  const smartMatchedCatalogEntries = useMemo(() => {
+    if (selectedNiche === 'ALL') return catalogEntries;
+    return catalogEntries.filter((e) => matchesSmartNicheSubject(e.product, selectedNiche, activeNicheKeywords));
+  }, [catalogEntries, selectedNiche, activeNicheKeywords]);
+
+  const canAutoFilterCatalog =
+    Boolean(activeCustomNiche) &&
+    selectedNiche !== 'ALL' &&
+    smartMatchedCatalogEntries.length > 0 &&
+    smartMatchedCatalogEntries.length < catalogEntries.length;
+
+  const activeCatalogPool = useMemo(
+    () => (canAutoFilterCatalog && smartCatalogFilter ? smartMatchedCatalogEntries : catalogEntries),
+    [canAutoFilterCatalog, smartCatalogFilter, smartMatchedCatalogEntries, catalogEntries]
+  );
+
+  // Default to Tab 1 (Multi-Platform Trend Products) whenever trend products exist, else Store Catalog
+  const activeRadarMode: RadarDataTab =
+    manualRadarMode ??
+    (trendEntries.length > 0 ? 'trend_products' : catalogEntries.length === 0 && ads.length > 0 ? 'ads_velocity' : 'store_catalog');
+
+  const trendPlatformCounts = useMemo(() => {
+    const counts: Record<Exclude<TrendPlatformKind, 'catalog'>, number> = {
+      etsy: 0,
+      tiktok: 0,
+      shopify_d2c: 0,
+      amazon: 0,
+      google_shopping: 0,
+    };
+    for (const item of trendEntries) {
+      counts[item.platform]++;
+    }
+    return counts;
+  }, [trendEntries]);
+
+  const filteredTrendEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = trendEntries.filter(({ entry, platform }) => {
+      if (trendPlatformFilter !== 'ALL' && platform !== trendPlatformFilter) return false;
+      if (selectedSignal !== 'ALL') {
+        if (selectedSignal === 'other') {
+          if (entry.metrics.signal !== RankSignalType.WATCHLIST && entry.metrics.signal !== RankSignalType.UNTRACKED) {
+            return false;
+          }
+        } else if (entry.metrics.signal !== selectedSignal) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = `${entry.product.title} ${entry.product.description || ''} ${entry.storeName} ${entry.storeDomain} ${entry.productGroup} ${entry.product.brand || ''} ${entry.product.category || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      switch (trendSortBy) {
+        case 'engagement':
+          return extractEngagementNumber(b.entry.product) - extractEngagementNumber(a.entry.product);
+        case 'price_asc':
+          return (a.entry.product.salePrice ?? Infinity) - (b.entry.product.salePrice ?? Infinity);
+        case 'price_desc':
+          return (b.entry.product.salePrice ?? -1) - (a.entry.product.salePrice ?? -1);
+        case 'rank':
+        default:
+          return (
+            (a.entry.metrics.trCurrent ?? a.entry.product.trendingRank ?? 9999) -
+            (b.entry.metrics.trCurrent ?? b.entry.product.trendingRank ?? 9999)
+          );
+      }
+    });
+    return sorted;
+  }, [trendEntries, trendPlatformFilter, selectedSignal, search, trendSortBy]);
+
+  // Scoped Ads & Ad Velocity Clusters for Tab 2
+  const isAdsScopedToNiche = selectedNiche !== 'ALL' && customNiches.length > 1 && !showAllWorkspaceAds;
+  const scopedNicheAds = useMemo(() => {
+    if (!isAdsScopedToNiche) return ads;
+    const nicheStoreIds = new Set(nicheEntries.map((e) => e.product.storeId).filter(Boolean));
+    const nicheProdIds = new Set(nicheEntries.map((e) => e.product.id));
+    const nicheUrlKeys = new Set(nicheEntries.map((e) => canonicalProductKey(e.product.url)).filter(Boolean));
+    return ads.filter((ad) => {
+      if (ad.storeId && nicheStoreIds.has(ad.storeId)) return true;
+      if (ad.productId && nicheProdIds.has(ad.productId)) return true;
+      const adKey = canonicalProductKey(ad.landingUrl);
+      if (adKey && nicheUrlKeys.has(adKey)) return true;
+      return matchesSmartNicheSubject(
+        {
+          title: `${ad.headline || ''} ${ad.hookText || ''} ${ad.adCopy || ''} ${ad.landingUrl || ''}`,
+          category: ad.advertiserName || '',
+          brand: '',
+        },
+        selectedNiche,
+        activeNicheKeywords
+      );
+    });
+  }, [ads, isAdsScopedToNiche, selectedNiche, nicheEntries, activeNicheKeywords]);
+
+  const adClusters = useMemo(() => clusterAdsByVelocity(scopedNicheAds), [scopedNicheAds]);
+
+  const adByRefMap = useMemo(() => {
+    const map = new Map<string, Ad>();
+    for (const ad of scopedNicheAds) {
+      map.set(ad.id, ad);
+      if (ad.externalAdId) map.set(ad.externalAdId, ad);
+    }
+    return map;
+  }, [scopedNicheAds]);
+
+  const adVelocityTierCounts = useMemo(() => {
+    const counts: Record<AdVelocityTier, number> = {
+      multi_store_wave: 0,
+      scaling_hot: 0,
+      evergreen_proven: 0,
+      early_test: 0,
+    };
+    for (const c of adClusters) {
+      counts[c.velocityTier]++;
+    }
+    return counts;
+  }, [adClusters]);
+
+  const filteredAdClusters = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return adClusters.filter((c) => {
+      if (adVelocityFilter !== 'ALL' && c.velocityTier !== adVelocityFilter) return false;
+      if (q) {
+        const hay = `${c.conceptTitle} ${c.advertiserNames.join(' ')} ${c.domains.join(' ')} ${c.sampleHooks.join(' ')} ${c.reasonVi}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [adClusters, adVelocityFilter, search]);
+
+  const handleRefreshTrendIntel = async (targetNiche: NicheDefinition) => {
+    if (!onUpdateNiche) return;
+    setRefreshingIntel(true);
+    setRankPulseNote('');
+    try {
+      const response = await fetch('/api/niches/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          keyword: targetNiche.name,
+          keywords: targetNiche.keywords,
+          country: targetNiche.targetMarkets?.[0] || defaultMarket,
+          scanMetaAds: false,
+          scanTrendProducts: true,
+        }),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || !res?.success) {
+        throw new Error(res?.error?.message || `HTTP ${response.status}`);
+      }
+      const data = res.data;
+      const nextIntel: NicheTrendIntel = {
+        updatedAt: new Date().toISOString(),
+        breakoutKeywords: (data.breakoutKeywords || [])
+          .map((bk: any) => ({
+            query: String(bk.query || '').trim().slice(0, 160),
+            growthLabel: String(bk.growthLabel || '').trim().slice(0, 60),
+            intentTag: bk.intentTag ? String(bk.intentTag).trim().slice(0, 60) : undefined,
+            source: bk.source ? String(bk.source).trim().slice(0, 60) : undefined,
+          }))
+          .filter((bk: { query: string }) => bk.query.length > 0)
+          .slice(0, 20),
+        topProductFormats: (data.trendBrief?.topProductFormats || [])
+          .map((s: unknown) => String(s || '').trim().slice(0, 220))
+          .filter(Boolean)
+          .slice(0, 15),
+        winningAngles: (data.trendBrief?.winningAngles || [])
+          .map((s: unknown) => String(s || '').trim().slice(0, 360))
+          .filter(Boolean)
+          .slice(0, 12),
+        priceSweetSpot: data.trendBrief?.priceSweetSpot,
+        recommendedActionVi: data.trendBrief?.recommendedActionVi
+          ? String(data.trendBrief.recommendedActionVi).trim().slice(0, 2000)
+          : undefined,
+        provider: data.trendBrief?.provider ? String(data.trendBrief.provider).trim().slice(0, 80) : undefined,
+      };
+      const updated = await onUpdateNiche(targetNiche.id, { trendIntel: nextIntel });
+      if (!updated) {
+        throw new Error('Không thể lưu dữ liệu Google Trends mới vào ngách.');
+      }
+      setShowIntelBrief(true);
+      setRankPulseTone('ok');
+      setRankPulseNote(
+        `Đã cập nhật ${nextIntel.breakoutKeywords.length} từ khóa Google Trends & tóm tắt xu hướng mới cho ngách "${targetNiche.name}".`
+      );
+    } catch (err) {
+      setRankPulseTone('error');
+      setRankPulseNote(err instanceof Error ? err.message : 'Không thể làm mới Google Trends.');
+    } finally {
+      setRefreshingIntel(false);
+    }
+  };
+
+  // Quadrant counts & Store breakdown strictly over activeCatalogPool (Tab 3)
   const quadrantCounts = useMemo(() => {
     const counts = { winning: 0, early_trend: 0, evergreen: 0, watchlist: 0, untracked: 0 };
-    for (const e of nicheEntries) {
+    for (const e of activeCatalogPool) {
       counts[e.metrics.signal]++;
     }
     return counts;
-  }, [nicheEntries]);
+  }, [activeCatalogPool]);
 
   const storesInScope = useMemo(() => {
-    if (activeNicheSummary) return activeNicheSummary.stores;
     const byStore = new Map<
       string,
       {
@@ -441,26 +788,35 @@ export function NicheRadarView({
         adsCount: number;
       }
     >();
-    for (const n of radar.niches) {
-      for (const st of n.stores) {
-        const prev = byStore.get(st.storeId);
-        if (!prev) {
-          byStore.set(st.storeId, { ...st });
-        } else {
-          prev.productCount += st.productCount;
-          prev.winningCount += st.winningCount;
-          prev.earlyTrendCount += st.earlyTrendCount;
-          prev.evergreenCount += st.evergreenCount;
-          prev.bestR =
-            prev.bestR !== null && st.bestR !== null
-              ? Math.min(prev.bestR, st.bestR)
-              : prev.bestR ?? st.bestR;
-          prev.bestTR =
-            prev.bestTR !== null && st.bestTR !== null
-              ? Math.min(prev.bestTR, st.bestTR)
-              : prev.bestTR ?? st.bestTR;
-          prev.adsCount = Math.max(prev.adsCount, st.adsCount);
+    for (const e of activeCatalogPool) {
+      const sId = e.product.storeId || `domain:${e.storeDomain || e.storeName}`;
+      const prev = byStore.get(sId);
+      if (!prev) {
+        byStore.set(sId, {
+          storeId: sId,
+          storeName: e.storeName,
+          domain: e.storeDomain,
+          isOwnStore: e.isOwnStore,
+          productCount: 1,
+          winningCount: e.metrics.signal === RankSignalType.WINNING ? 1 : 0,
+          earlyTrendCount: e.metrics.signal === RankSignalType.EARLY_TREND ? 1 : 0,
+          evergreenCount: e.metrics.signal === RankSignalType.EVERGREEN ? 1 : 0,
+          bestR: e.metrics.rCurrent,
+          bestTR: e.metrics.trCurrent,
+          adsCount: Math.max(e.storeAdsCount, e.linkedAdsCount),
+        });
+      } else {
+        prev.productCount += 1;
+        if (e.metrics.signal === RankSignalType.WINNING) prev.winningCount += 1;
+        if (e.metrics.signal === RankSignalType.EARLY_TREND) prev.earlyTrendCount += 1;
+        if (e.metrics.signal === RankSignalType.EVERGREEN) prev.evergreenCount += 1;
+        if (e.metrics.rCurrent !== null) {
+          prev.bestR = prev.bestR !== null ? Math.min(prev.bestR, e.metrics.rCurrent) : e.metrics.rCurrent;
         }
+        if (e.metrics.trCurrent !== null) {
+          prev.bestTR = prev.bestTR !== null ? Math.min(prev.bestTR, e.metrics.trCurrent) : e.metrics.trCurrent;
+        }
+        prev.adsCount = Math.max(prev.adsCount, e.storeAdsCount, e.linkedAdsCount);
       }
     }
     return [...byStore.values()].sort(
@@ -470,17 +826,17 @@ export function NicheRadarView({
         (a.bestTR ?? Infinity) - (b.bestTR ?? Infinity) ||
         b.productCount - a.productCount
     );
-  }, [activeNicheSummary, radar.niches]);
+  }, [activeCatalogPool]);
 
   const groupCountsInNiche = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const e of nicheEntries) {
+    for (const e of activeCatalogPool) {
       counts.set(e.productGroup, (counts.get(e.productGroup) || 0) + 1);
     }
     return [...counts.entries()]
       .sort((a, b) => (a[0] === 'Khác' ? 1 : b[0] === 'Khác' ? -1 : b[1] - a[1]))
       .slice(0, 12);
-  }, [nicheEntries]);
+  }, [activeCatalogPool]);
 
   const handleRefreshRanks = async () => {
     setRefreshingRanks(true);
@@ -529,13 +885,13 @@ export function NicheRadarView({
   };
 
   const strictMatchCount = useMemo(
-    () => nicheEntries.filter((e) => e.matchesNicheKeywords).length,
-    [nicheEntries]
+    () => activeCatalogPool.filter((e) => e.matchesNicheKeywords).length,
+    [activeCatalogPool]
   );
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = nicheEntries.filter((entry) => {
+    const list = activeCatalogPool.filter((entry) => {
       if (strictKeywordMatch && selectedNiche !== 'ALL' && !entry.matchesNicheKeywords) return false;
       if (selectedGroup !== 'ALL' && entry.productGroup !== selectedGroup) return false;
       if (selectedStoreId !== 'ALL') {
@@ -581,7 +937,7 @@ export function NicheRadarView({
       }
     });
     return sorted;
-  }, [nicheEntries, strictKeywordMatch, selectedNiche, selectedGroup, selectedStoreId, selectedSignal, search, sortBy]);
+  }, [activeCatalogPool, strictKeywordMatch, selectedNiche, selectedGroup, selectedStoreId, selectedSignal, search, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -1101,16 +1457,827 @@ export function NicheRadarView({
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-obsidian-900 hover:bg-slate-800 text-teal-300 text-[10px] font-bold transition-colors"
                 >
-                  <Compass className="w-3 h-3" /> Săn thêm đối thủ
+                  <Compass className="w-3 h-3" /> Săn thêm SP &amp; Đối thủ
                 </button>
               </div>
             </div>
           );
         })()}
+
+        {/* Pinned Google Trends Breakout Keywords & AI Trend Brief Card */}
+        {activeCustomNiche && (
+          <div className="rounded-2xl bg-gradient-to-br from-white via-teal-50/35 to-amber-50/30 border border-teal-200/80 p-3.5 sm:p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-mono font-bold uppercase tracking-wider">
+                  <Sparkles className="w-3 h-3" aria-hidden />
+                  Bức tranh Ngách · Google Trends &amp; Gợi ý AI
+                </span>
+                <span className="text-xs font-extrabold text-slate-900">{activeCustomNiche.name}</span>
+                {activeCustomNiche.trendIntel?.priceSweetSpot?.median != null && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] font-mono font-bold text-emerald-800">
+                    Tầm giá dễ chốt:{' '}
+                    {formatPrice(
+                      activeCustomNiche.trendIntel.priceSweetSpot.min,
+                      activeCustomNiche.trendIntel.priceSweetSpot.currency
+                    )}
+                    {' – '}
+                    {formatPrice(
+                      activeCustomNiche.trendIntel.priceSweetSpot.max,
+                      activeCustomNiche.trendIntel.priceSweetSpot.currency
+                    )}
+                    {' · Trung vị '}
+                    {formatPrice(
+                      activeCustomNiche.trendIntel.priceSweetSpot.median,
+                      activeCustomNiche.trendIntel.priceSweetSpot.currency
+                    )}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {onUpdateNiche && (
+                  <button
+                    type="button"
+                    disabled={refreshingIntel}
+                    onClick={() => void handleRefreshTrendIntel(activeCustomNiche)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-[11px] font-semibold text-slate-700 hover:text-teal-800 disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${refreshingIntel ? 'animate-spin text-teal-600' : ''}`} />
+                    {refreshingIntel
+                      ? 'Đang quét Google Trends...'
+                      : activeCustomNiche.trendIntel
+                        ? 'Làm mới Trends'
+                        : 'Quét Google Trends & Tóm tắt AI'}
+                  </button>
+                )}
+                {activeCustomNiche.trendIntel && (
+                  <button
+                    type="button"
+                    onClick={() => setShowIntelBrief((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:bg-white/80"
+                  >
+                    {showIntelBrief ? 'Thu gọn' : 'Mở chi tiết'}
+                    {showIntelBrief ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeCustomNiche.trendIntel ? (
+              showIntelBrief && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-1">
+                  {/* Left: Google Trends Breakout Keywords */}
+                  <div className="lg:col-span-5 p-3 rounded-xl bg-white/90 border border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                        <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+                        Từ khóa đang lên trên Google Trends (bấm để lọc)
+                      </div>
+                      {search && (
+                        <button
+                          type="button"
+                          onClick={() => setSearch('')}
+                          className="text-[10px] font-semibold text-rose-600 hover:underline"
+                        >
+                          Xóa lọc
+                        </button>
+                      )}
+                    </div>
+                    {activeCustomNiche.trendIntel.breakoutKeywords.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeCustomNiche.trendIntel.breakoutKeywords.slice(0, 8).map((bk) => {
+                          const isFiltering = search.trim().toLowerCase() === bk.query.trim().toLowerCase();
+                          const isBreakout = /\+|breakout/i.test(bk.growthLabel);
+                          return (
+                            <button
+                              key={bk.query}
+                              type="button"
+                              onClick={() => {
+                                setSearch(isFiltering ? '' : bk.query);
+                                setPage(1);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                                isFiltering
+                                  ? 'bg-teal-700 text-white border-teal-700'
+                                  : 'bg-slate-50 hover:bg-teal-50 text-slate-800 border-slate-200/90 hover:border-teal-300'
+                              }`}
+                            >
+                              <span>{bk.query}</span>
+                              <span
+                                className={`font-mono text-[10px] font-extrabold px-1.5 py-0.2 rounded ${
+                                  isFiltering
+                                    ? 'bg-white/20 text-white'
+                                    : isBreakout
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-200/80 text-slate-700'
+                                }`}
+                              >
+                                {bk.growthLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">Chưa có cụm từ khóa bứt tốc mới.</p>
+                    )}
+                  </div>
+
+                  {/* Right: Product Formats, Angles & Recommended Action */}
+                  <div className="lg:col-span-7 p-3 rounded-xl bg-white/90 border border-slate-200/80 space-y-2 text-[11px]">
+                    {activeCustomNiche.trendIntel.topProductFormats.length > 0 && (
+                      <div>
+                        <span className="font-bold text-slate-800">Phôi sản phẩm đang hút cầu: </span>
+                        <span className="text-slate-700">
+                          {activeCustomNiche.trendIntel.topProductFormats.slice(0, 3).join(' · ')}
+                        </span>
+                      </div>
+                    )}
+                    {activeCustomNiche.trendIntel.winningAngles.length > 0 && (
+                      <div>
+                        <span className="font-bold text-slate-800">Góc thông điệp / Hook hiệu quả: </span>
+                        <span className="text-slate-700">
+                          {activeCustomNiche.trendIntel.winningAngles.slice(0, 2).join(' ')}
+                        </span>
+                      </div>
+                    )}
+                    {activeCustomNiche.trendIntel.recommendedActionVi && (
+                      <div className="pt-1 border-t border-slate-100 text-teal-900 font-medium leading-relaxed">
+                        <strong className="text-teal-700">Gợi ý kiểm tra nhanh:</strong>{' '}
+                        {activeCustomNiche.trendIntel.recommendedActionVi}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            ) : (
+              <p className="text-[11px] text-slate-600">
+                Bấm <strong>Quét Google Trends &amp; Tóm tắt AI</strong> ở góc phải để lấy danh sách từ khóa đang tăng trưởng đột biến (+250%) và khoảng giá tối ưu cho ngách này.
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
-      {/* Compact 4-Quadrant Signal KPI Filter Cards */}
-      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 3-TAB SOURCE SWITCHER: Crystal-clear navigation so user knows immediately where each data type lives */}
+      <nav
+        aria-label="Chọn nguồn dữ liệu kiểm tra trong ngách"
+        className="grid grid-cols-1 md:grid-cols-3 gap-3"
+      >
+        {[
+          {
+            id: 'trend_products' as const,
+            stepBadge: 'Mục 1 · Xem SP đang Trend',
+            title: 'Sản phẩm Trend Đa Sàn',
+            countLabel: `${trendEntries.length} SP`,
+            subtitle:
+              trendEntries.length > 0
+                ? [
+                    trendPlatformCounts.etsy > 0 ? `Etsy (${trendPlatformCounts.etsy})` : '',
+                    trendPlatformCounts.tiktok > 0 ? `TikTok (${trendPlatformCounts.tiktok})` : '',
+                    trendPlatformCounts.shopify_d2c > 0 ? `Web D2C (${trendPlatformCounts.shopify_d2c})` : '',
+                    trendPlatformCounts.amazon + trendPlatformCounts.google_shopping > 0
+                      ? `Amazon & Shopping (${trendPlatformCounts.amazon + trendPlatformCounts.google_shopping})`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Quét Etsy · TikTok · Amazon · Web D2C lẻ',
+            icon: Flame,
+            activeRing: 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/40',
+            badgeBg: 'bg-amber-100 text-amber-900 border-amber-200',
+          },
+          {
+            id: 'ads_velocity' as const,
+            stepBadge: 'Mục 2 · Xem đối thủ vít Ads',
+            title: 'Quảng cáo & Cụm Vít Ads',
+            countLabel: `${scopedNicheAds.length} Ads · ${adClusters.length} Cụm`,
+            subtitle:
+              scopedNicheAds.length > 0
+                ? 'Meta Ad Library thật · Xem Page chạy, bài viết & trang đích'
+                : 'Chưa có mẫu quảng cáo — bấm Săn Ngách để tự quét',
+            icon: Megaphone,
+            activeRing: 'border-purple-500 ring-2 ring-purple-500/20 bg-purple-50/35',
+            badgeBg: 'bg-purple-100 text-purple-900 border-purple-200',
+          },
+          {
+            id: 'store_catalog' as const,
+            stepBadge: 'Mục 3 · Kho hàng Shop đối thủ',
+            title: 'Catalog Shop đã Crawl (R/TR)',
+            countLabel:
+              canAutoFilterCatalog && smartCatalogFilter
+                ? `${smartMatchedCatalogEntries.length}/${catalogEntries.length.toLocaleString('en-US')} SP`
+                : `${catalogEntries.length.toLocaleString('en-US')} SP`,
+            subtitle:
+              canAutoFilterCatalog && smartCatalogFilter
+                ? `Đã tự lọc ${smartMatchedCatalogEntries.length} SP đúng chủ đề "${selectedNiche}"`
+                : `${storesInScope.length} shop đối thủ · Lịch sử Rank R14→Nay & TR14→Nay`,
+            icon: StoreIcon,
+            activeRing: 'border-teal-600 ring-2 ring-teal-500/20 bg-teal-50/35',
+            badgeBg: 'bg-teal-100 text-teal-900 border-teal-200',
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeRadarMode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => {
+                setManualRadarMode(tab.id);
+                setPage(1);
+              }}
+              className={`rounded-2xl border p-4 text-left transition-all flex flex-col justify-between gap-2 ${
+                isActive
+                  ? `${tab.activeRing} shadow-sm`
+                  : 'bg-white border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500">
+                  <Icon className="w-3.5 h-3.5 text-slate-700" aria-hidden />
+                  {tab.stepBadge}
+                </span>
+                <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full border font-mono text-[11px] font-extrabold ${tab.badgeBg}`}>
+                  {tab.countLabel}
+                </span>
+              </div>
+              <div>
+                <div className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <span className="truncate">{tab.title}</span>
+                  {isActive && (
+                    <span className="shrink-0 whitespace-nowrap text-[10px] font-bold text-teal-700 bg-white px-1.5 py-0.5 rounded border border-teal-200">
+                      Đang xem
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-1">{tab.subtitle}</p>
+              </div>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          TAB 1: MULTI-PLATFORM TREND PRODUCTS (Etsy · TikTok · Web D2C · Amazon · Shopping)
+          ═══════════════════════════════════════════════════════════════════════════ */}
+      {activeRadarMode === 'trend_products' && (
+        <section className="crh-card overflow-hidden">
+          <div className="p-3.5 sm:p-4 bg-slate-50/80 border-b border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-amber-500" />
+                  Danh sách Sản phẩm &amp; Video đang Trend đa sàn ({filteredTrendEntries.length})
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Chỉ hiển thị các sản phẩm / clip viral quét đúng chủ đề ngách từ Etsy, TikTok, Amazon, Google Shopping và Web D2C lẻ (không lẫn hàng tạp của shop).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {selectedSignal !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSignal('ALL')}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                  >
+                    Xóa lọc tín hiệu ({RANK_SIGNAL_META[selectedSignal as RankSignalType]?.shortLabel || selectedSignal}) ✕
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openHunter(activeCustomNiche)}
+                  className="crh-btn-primary px-3 py-1.5 text-xs"
+                >
+                  <Compass className="w-3.5 h-3.5" /> Quét thêm SP Trend mới
+                </button>
+              </div>
+            </div>
+
+            {/* Platform Filter Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+                Lọc theo sàn:
+              </span>
+              <button
+                type="button"
+                onClick={() => setTrendPlatformFilter('ALL')}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold transition-colors ${
+                  trendPlatformFilter === 'ALL'
+                    ? 'bg-obsidian-900 text-teal-300'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Tất cả sàn ({trendEntries.length})
+              </button>
+              {(['etsy', 'tiktok', 'shopify_d2c', 'amazon', 'google_shopping'] as const).map((plat) => {
+                const count = trendPlatformCounts[plat];
+                const meta = TREND_PLATFORM_META[plat];
+                const isSelected = trendPlatformFilter === plat;
+                return (
+                  <button
+                    key={plat}
+                    type="button"
+                    onClick={() => setTrendPlatformFilter(isSelected ? 'ALL' : plat)}
+                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold transition-colors ${
+                      isSelected
+                        ? 'bg-teal-700 border-teal-700 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-teal-300'
+                    }`}
+                  >
+                    <span>{meta.shortBadge}</span>
+                    <span className={`font-mono text-[11px] ${isSelected ? 'text-teal-100' : 'text-slate-500'}`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search & Sort inside Tab 1 */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" aria-hidden />
+                <input
+                  type="text"
+                  aria-label="Tìm sản phẩm trend theo tên, sàn hoặc từ khóa"
+                  placeholder="Tìm trong danh sách SP Trend (VD: mug, necklace, anniversary, @creator)..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="crh-input pl-9 pr-3 py-2 w-full text-xs bg-white"
+                />
+              </div>
+              <select
+                aria-label="Sắp xếp sản phẩm trend"
+                value={trendSortBy}
+                onChange={(e) => setTrendSortBy(e.target.value as any)}
+                className="crh-select py-2 px-3 text-xs bg-white"
+              >
+                <option value="rank">Sắp xếp: Điểm / Thứ hạng Trend cao nhất</option>
+                <option value="engagement">Nhiều Lượt xem (TikTok) / Đánh giá nhất</option>
+                <option value="price_asc">Giá bán: Thấp → Cao</option>
+                <option value="price_desc">Giá bán: Cao → Thấp</option>
+              </select>
+            </div>
+          </div>
+
+          {filteredTrendEntries.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <p className="text-sm font-bold text-slate-800">
+                {trendEntries.length === 0
+                  ? 'Chưa có sản phẩm Trend đa sàn (Etsy / TikTok / Amazon / Web D2C) trong ngách này'
+                  : 'Không có sản phẩm Trend nào khớp bộ lọc sàn / từ khóa hiện tại'}
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                {trendEntries.length === 0
+                  ? 'Bấm nút bên dưới để hệ thống tự động quét sản phẩm lẻ đang bán chạy trên Etsy, video viral TikTok, Amazon Bestsellers và các shop D2C.'
+                  : 'Hãy thử chuyển bộ lọc sàn về "Tất cả sàn" hoặc xóa ô tìm kiếm.'}
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                {trendEntries.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => openHunter(activeCustomNiche)}
+                    className="crh-btn-primary px-4 py-2 text-xs"
+                  >
+                    <Compass className="w-3.5 h-3.5" /> Quét Sản phẩm Trend Đa Sàn ngay
+                  </button>
+                ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTrendPlatformFilter('ALL');
+                        setSelectedSignal('ALL');
+                        setSearch('');
+                      }}
+                      className="crh-btn-secondary px-3.5 py-1.5 text-xs"
+                    >
+                      Hiển thị lại tất cả ({trendEntries.length})
+                    </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
+                  <tr>
+                    <th className="px-3.5 py-3 font-bold uppercase tracking-wider text-[10px]">Sàn &amp; Hạng</th>
+                    <th className="px-3 py-3 font-bold uppercase tracking-wider text-[10px]">Sản phẩm / Video đang Trend</th>
+                    <th className="px-3 py-3 font-bold uppercase tracking-wider text-[10px]">Bằng chứng Trend (Views · Đánh giá)</th>
+                    <th className="px-3 py-3 font-bold uppercase tracking-wider text-[10px]">Giá bán</th>
+                    <th className="px-3.5 py-3 font-bold uppercase tracking-wider text-[10px] text-right">Kiểm tra &amp; Tính lời</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTrendEntries.map(({ entry, platform }, idx) => {
+                    const { product, metrics } = entry;
+                    const platMeta = TREND_PLATFORM_META[platform];
+                    const trRank = metrics.trCurrent ?? product.trendingRank ?? idx + 1;
+                    const safeHref = /^https?:\/\//i.test(product.url || '') ? product.url : null;
+                    return (
+                      <tr key={product.id} className="hover:bg-slate-50/75 transition-colors align-top">
+                        {/* Platform & Rank */}
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${platMeta.pillClass}`}>
+                              {platMeta.shortBadge}
+                            </span>
+                            <span className="font-mono text-[11px] font-extrabold text-slate-600 pl-1">
+                              TR #{trRank}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* Title + Store/Creator */}
+                        <td className="px-3 py-3 min-w-[205px] max-w-[310px]">
+                          <div className="flex items-start gap-2.5">
+                            {product.imageUrl ? (
+                              <img
+                                src={product.imageUrl}
+                                alt=""
+                                loading="lazy"
+                                className="w-12 h-12 rounded-xl object-cover bg-slate-100 border border-slate-200/70 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-400 shrink-0">
+                                <Flame className="w-5 h-5" />
+                              </div>
+                            )}
+                            <div className="min-w-0 space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => onOpenProduct(product)}
+                                className="text-left font-bold text-slate-900 hover:text-teal-700 line-clamp-2 leading-snug"
+                              >
+                                {product.title}
+                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                <span className="font-semibold text-slate-700">{entry.storeName}</span>
+                                {entry.storeDomain && entry.storeDomain !== 'tiktok.com' && entry.storeDomain !== 'etsy.com' && (
+                                  <span className="font-mono text-[10px] text-slate-400">({entry.storeDomain})</span>
+                                )}
+                                {entry.productGroup !== 'Khác' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                    {entry.productGroup}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Social Proof / Views / Reviews */}
+                        <td className="px-3 py-3 min-w-[180px] max-w-[265px]">
+                          <div className="space-y-1">
+                            {product.description ? (
+                              <p className="text-[11px] text-slate-700 leading-relaxed line-clamp-2">
+                                {product.description}
+                              </p>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Phát hiện qua quét xu hướng ngách</span>
+                            )}
+                            {(product.reviewRating > 0 || product.reviewCount > 0) && (
+                              <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70">
+                                {product.reviewRating > 0 && <span>★ {product.reviewRating.toFixed(1)}</span>}
+                                {product.reviewCount > 0 && (
+                                  <span>{product.reviewCount.toLocaleString('en-US')} đánh giá</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Price */}
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          {product.salePrice != null ? (
+                            <div className="font-mono font-extrabold text-slate-900 text-xs tabular-nums">
+                              {formatPrice(product.salePrice, product.currency)}
+                            </div>
+                          ) : (
+                            <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                              {platform === 'tiktok' ? 'Video Viral' : 'Xem giá gốc'}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Direct Actions */}
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {safeHref && (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-slate-800 text-teal-300 text-[11px] font-bold transition-colors"
+                              >
+                                Link gốc <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              title="Tính biên lợi nhuận"
+                              onClick={() => onSelectForProfitCalc(product)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-teal-50 hover:border-teal-300 text-[11px] font-semibold text-slate-700 hover:text-teal-800"
+                            >
+                              <Calculator className="w-3.5 h-3.5" /> Tính lời
+                            </button>
+                            <button
+                              type="button"
+                              title="Chấm điểm chọn kèo"
+                              onClick={() => onSelectForScoring(product)}
+                              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-300 text-slate-600 hover:text-amber-700"
+                              aria-label={`Chấm điểm cho ${product.title}`}
+                            >
+                              <Award className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          TAB 2: ADS & AD VELOCITY CLUSTERS (Live Meta Ad Library right inside Radar)
+          ═══════════════════════════════════════════════════════════════════════════ */}
+      {activeRadarMode === 'ads_velocity' && (
+        <section className="crh-card overflow-hidden">
+          <div className="p-3.5 sm:p-4 bg-slate-50/80 border-b border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <Megaphone className="w-4 h-4 text-purple-600" />
+                  Quảng cáo đang chạy &amp; Cụm tốc độ vít Ads ({scopedNicheAds.length} mẫu Ads · {adClusters.length} cụm sản phẩm)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Gom nhóm các quảng cáo thương mại đang chạy thật trên Meta Ad Library để nhận diện sản phẩm nào đang được nhiều Page hoặc nhiều biến thể vít ngân sách.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedNiche !== 'ALL' && customNiches.length > 1 && ads.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllWorkspaceAds((v) => !v)}
+                    className="px-2.5 py-1.5 rounded-lg border border-purple-200 bg-white hover:bg-purple-50 text-[11px] font-bold text-purple-800"
+                  >
+                    {showAllWorkspaceAds
+                      ? `Chỉ lọc Ads khớp "${selectedNiche}"`
+                      : `Xem toàn bộ Ads workspace (${ads.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('ads')}
+                  className="crh-btn-secondary px-3 py-1.5 text-xs"
+                >
+                  Mở Quản lý Ads &amp; Soi Pháp nhân →
+                </button>
+              </div>
+            </div>
+
+            {/* Velocity Tier Filter Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 mr-1">
+                Nhóm tốc độ vít:
+              </span>
+              <button
+                type="button"
+                onClick={() => setAdVelocityFilter('ALL')}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold transition-colors ${
+                  adVelocityFilter === 'ALL'
+                    ? 'bg-obsidian-900 text-teal-300'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Tất cả ({adClusters.length} cụm)
+              </button>
+              {(
+                [
+                  ['multi_store_wave', `🔥 Sóng đa shop (${adVelocityTierCounts.multi_store_wave})`],
+                  ['scaling_hot', `⚡ Đang vít mạnh (${adVelocityTierCounts.scaling_hot})`],
+                  ['evergreen_proven', `🛡️ Chạy bền ≥14 ngày (${adVelocityTierCounts.evergreen_proven})`],
+                  ['early_test', `🧪 Mới test (${adVelocityTierCounts.early_test})`],
+                ] as const
+              ).map(([tier, label]) => {
+                const isSelected = adVelocityFilter === tier;
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => setAdVelocityFilter(isSelected ? 'ALL' : tier)}
+                    className={`shrink-0 px-3 py-1 rounded-full border text-xs font-bold transition-colors ${
+                      isSelected
+                        ? 'bg-purple-700 border-purple-700 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-purple-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative max-w-md">
+              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" aria-hidden />
+              <input
+                type="text"
+                aria-label="Tìm cụm quảng cáo theo Page, domain hoặc nội dung"
+                placeholder="Tìm theo tên Page chạy Ads, domain trang đích hoặc câu hook..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="crh-input pl-9 pr-3 py-2 w-full text-xs bg-white"
+              />
+            </div>
+          </div>
+
+          {filteredAdClusters.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <p className="text-sm font-bold text-slate-800">
+                {scopedNicheAds.length === 0
+                  ? 'Chưa có mẫu quảng cáo Meta nào được lưu cho ngách này'
+                  : 'Không có cụm quảng cáo nào khớp bộ lọc hiện tại'}
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                {scopedNicheAds.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => openHunter(activeCustomNiche)}
+                    className="crh-btn-primary px-4 py-2 text-xs"
+                  >
+                    <Compass className="w-3.5 h-3.5" /> Quét Meta Ad Library theo ngách
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdVelocityFilter('ALL');
+                      setSearch('');
+                    }}
+                    className="crh-btn-secondary px-3.5 py-1.5 text-xs"
+                  >
+                    Hiển thị tất cả ({adClusters.length} cụm)
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {filteredAdClusters.map((cluster) => {
+                const leadAd = cluster.adRefs.map((ref) => adByRefMap.get(ref)).find(Boolean) || null;
+                const safeLanding =
+                  cluster.primaryLandingUrl && /^https?:\/\//i.test(cluster.primaryLandingUrl)
+                    ? cluster.primaryLandingUrl
+                    : null;
+                const safeAdLibraryUrl =
+                  leadAd?.sourceUrl && /^https?:\/\//i.test(leadAd.sourceUrl) ? leadAd.sourceUrl : null;
+                const tierBadgeClass =
+                  cluster.velocityTier === 'multi_store_wave'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : cluster.velocityTier === 'scaling_hot'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : cluster.velocityTier === 'evergreen_proven'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200';
+
+                return (
+                  <article
+                    key={cluster.clusterId}
+                    className="rounded-2xl border border-slate-200/90 bg-white p-4 flex flex-col justify-between gap-3 hover:border-purple-300 transition-colors"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${tierBadgeClass}`}>
+                          {cluster.velocityLabel}
+                        </span>
+                        <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                          <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 font-bold border border-purple-200/70">
+                            {cluster.totalAds} mẫu Ads
+                          </span>
+                          {cluster.maxActiveDays != null && cluster.maxActiveDays > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 font-bold border border-emerald-200/70">
+                              Chạy {cluster.maxActiveDays} ngày
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 line-clamp-1">
+                          {cluster.conceptTitle}
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{cluster.reasonVi}</p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                        <span>
+                          Page chạy:{' '}
+                          <strong className="text-slate-900">
+                            {cluster.advertiserNames.slice(0, 3).join(', ') || 'Meta Advertiser'}
+                          </strong>
+                        </span>
+                        {cluster.domains.length > 0 && (
+                          <span>
+                            Web đích:{' '}
+                            <strong className="font-mono text-teal-700">{cluster.domains.slice(0, 2).join(', ')}</strong>
+                          </span>
+                        )}
+                      </div>
+
+                      {cluster.sampleHooks[0] && (
+                        <blockquote className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px] text-slate-700 leading-relaxed line-clamp-3">
+                          “{cluster.sampleHooks[0]}”
+                        </blockquote>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {safeLanding && (
+                          <a
+                            href={safeLanding}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-slate-800 text-teal-300 text-[11px] font-bold transition-colors"
+                          >
+                            Xem trang đích SP <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        {safeAdLibraryUrl && (
+                          <a
+                            href={safeAdLibraryUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-purple-50 hover:border-purple-300 text-[11px] font-semibold text-slate-700 hover:text-purple-800 transition-colors"
+                          >
+                            Xem trên Meta Ad Library <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        Điểm vít: {cluster.velocityScore}/100
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════════
+          TAB 3: COMPETITOR STORE CATALOGS & DUAL-RANK (R14→Nay / TR14→Nay)
+          ═══════════════════════════════════════════════════════════════════════════ */}
+      {activeRadarMode === 'store_catalog' && (
+        <>
+          {/* Smart Subject Filter Explanation & 1-Click Toggle Banner */}
+          {canAutoFilterCatalog && (
+            <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-start sm:items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" />
+                <div className="text-slate-800">
+                  {smartCatalogFilter ? (
+                    <>
+                      Đang tự lọc <strong className="font-mono text-emerald-800">{smartMatchedCatalogEntries.length}</strong> sản phẩm đúng chủ đề{' '}
+                      <strong>“{selectedNiche}”</strong>{' '}
+                      <span className="text-slate-600">
+                        (đã ẩn {(catalogEntries.length - smartMatchedCatalogEntries.length).toLocaleString('en-US')} SP khác đối tượng hoặc hàng tạp ngoài ngách của shop).
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Đang hiển thị toàn bộ{' '}
+                      <strong className="font-mono text-slate-900">{catalogEntries.length.toLocaleString('en-US')}</strong> sản phẩm trong kho của các shop đối thủ (bao gồm cả SP ngoài ngách).
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSmartCatalogFilter((v) => !v);
+                  setPage(1);
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-100/60 text-[11px] font-bold text-emerald-900 transition-colors"
+              >
+                {smartCatalogFilter
+                  ? `Xem toàn bộ ${catalogEntries.length.toLocaleString('en-US')} SP của shop`
+                  : `Chỉ lọc ${smartMatchedCatalogEntries.length} SP đúng chủ đề "${selectedNiche}"`}
+              </button>
+            </div>
+          )}
+
+          {/* Compact 4-Quadrant Signal KPI Filter Cards */}
+          <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           {
             key: RankSignalType.WINNING,
@@ -1263,7 +2430,10 @@ export function NicheRadarView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {selectedNiche !== 'ALL' && activeNicheSummary?.keywords && activeNicheSummary.keywords.length > 0 && (
+              {selectedNiche !== 'ALL' &&
+                !canAutoFilterCatalog &&
+                activeNicheSummary?.keywords &&
+                activeNicheSummary.keywords.length > 0 && (
                 <button
                   type="button"
                   aria-pressed={strictKeywordMatch}
@@ -1284,7 +2454,7 @@ export function NicheRadarView({
                       strictKeywordMatch ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    {strictMatchCount}/{nicheEntries.length}
+                    {strictMatchCount}/{activeCatalogPool.length}
                   </span>
                 </button>
               )}
@@ -1298,7 +2468,7 @@ export function NicheRadarView({
                 }}
                 className="crh-select py-2 px-3 text-xs bg-white"
               >
-                <option value="ALL">Mọi tín hiệu ({nicheEntries.length})</option>
+                <option value="ALL">Mọi tín hiệu ({activeCatalogPool.length})</option>
                 <option value={RankSignalType.WINNING}>Sản phẩm Win ({quadrantCounts.winning})</option>
                 <option value={RankSignalType.EARLY_TREND}>Trend Design/Creative ({quadrantCounts.early_trend})</option>
                 <option value={RankSignalType.EVERGREEN}>Bán ổn định ({quadrantCounts.evergreen})</option>
@@ -1345,7 +2515,7 @@ export function NicheRadarView({
                     : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                Tất cả ({nicheEntries.length.toLocaleString('en-US')})
+                Tất cả ({activeCatalogPool.length.toLocaleString('en-US')})
               </button>
               {groupCountsInNiche.map(([grp, cnt]) => (
                 <button
@@ -1677,6 +2847,8 @@ export function NicheRadarView({
           </div>
         )}
       </section>
+        </>
+      )}
 
       {/* Dual-Rank Snapshot Entry Modal */}
       <ModalDialog

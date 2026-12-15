@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { isSafeExternalUrl } from '@crh/extraction';
-import { AdSchema, DataMode, JobState, ProductSchema, ResearchWorkflowState, ShopifyDetectionStatus, StoreSchema, getMarketInfo } from '@crh/shared';
+import { AdSchema, DataMode, JobState, NicheTrendIntelSchema, ProductSchema, ResearchWorkflowState, ShopifyDetectionStatus, StoreSchema, getMarketInfo } from '@crh/shared';
 import { withApi, currentUser, preflight } from '../../../../lib/auth';
 import { apiError } from '../../../../lib/api-error';
 import { cleanHost, deriveStoreName } from '../../../../lib/niche-discovery';
@@ -49,13 +49,18 @@ async function POSTHandler(req: Request) {
     const isGlobalAdmin = user.role === 'admin';
     const warnings: string[] = [];
 
-    // 1. Save or update custom Niche
+    // 1. Save or update custom Niche (including optional Google Trends + AI Trend Brief intelligence)
+    const parsedTrendIntel = body.trendIntel !== undefined ? NicheTrendIntelSchema.safeParse(body.trendIntel) : null;
+    if (parsedTrendIntel && !parsedTrendIntel.success) {
+      warnings.push('Bỏ qua dữ liệu tóm tắt Google Trends không đúng định dạng.');
+    }
     const niche = await dbRepository.createNiche({
       workspaceId,
       name: nicheName,
       description: typeof body.description === 'string' ? body.description.trim().slice(0, 400) : undefined,
       keywords: keywords.length ? keywords : [nicheName],
       targetMarkets: [market],
+      trendIntel: parsedTrendIntel?.success ? parsedTrendIntel.data : undefined,
     });
 
     // 2. Validate, deduplicate, and SSRF-check store domains

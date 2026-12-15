@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CommerceResearchRepository } from '../packages/db/src/repository';
 import { DataMode, ResearchWorkflowState } from '../packages/shared/src/enums';
+import { NicheTrendIntelSchema } from '../packages/shared/src/schemas';
 import { clusterAdsByVelocity, extractAdConceptTokens } from '../packages/analysis/src/ad-velocity';
+import {
+  detectProductTrendPlatform,
+  isMultiPlatformTrendProduct,
+  matchesSmartNicheSubject,
+} from '../packages/analysis/src/niche-ranking';
 import { PLUGGABLE_PROVIDERS, normalizeExternalProductRow } from '../packages/connectors/src/tool-presets';
 import { isAllowedIntegrationKey } from '../apps/dashboard/src/lib/integration-keys';
 import {
@@ -302,5 +308,147 @@ describe('Trend Product Hunter & Ad Velocity Upgrade', () => {
     expect(normalized[0]!.creativeMediaUrl).toBe('https://scontent.example.com/preview.jpg');
     expect(normalized[0]!.status).toBe('observed_active');
     expect(normalized[0]!.activeDays).toBeGreaterThanOrEqual(10);
+  });
+
+  it('separates multi-platform trend products, filters off-niche store catalog items, and persists niche trendIntel', async () => {
+    expect(
+      detectProductTrendPlatform(
+        { url: 'https://www.etsy.com/listing/12345/husband-wallet', observations: [] },
+        'trend_hunter:etsy'
+      )
+    ).toBe('etsy');
+    expect(
+      detectProductTrendPlatform(
+        { url: 'https://www.tiktok.com/@creator/video/987654321', observations: [] },
+        'trend_hunter:tiktok'
+      )
+    ).toBe('tiktok');
+    expect(
+      detectProductTrendPlatform(
+        { url: 'https://faithcorner.com/products/pocket-hug', observations: [] },
+        'trend_hunter:shopify_d2c'
+      )
+    ).toBe('shopify_d2c');
+    expect(
+      isMultiPlatformTrendProduct(
+        { url: 'https://sugarspring.co/products/to-my-daughter-necklace', observations: [] },
+        'shopify_collection:trending-products-of-the-month'
+      )
+    ).toBe(false);
+
+    const kw = ['gift for husband', 'personalized gift for husband', 'husband anniversary gift'];
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'To My Husband - Never Forget That I Love You - Luxury Necklace', category: 'Jewelry' },
+        'Gift for Husband',
+        kw
+      )
+    ).toBe(true);
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'Custom Name Anniversary Mug - Gift For Couple, Wife/Husband', category: 'Mugs' },
+        'Gift for Husband',
+        kw
+      )
+    ).toBe(true);
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'To My Daughter - Love Dad - Interlocking Hearts Necklace', category: 'Jewelry' },
+        'Gift for Husband',
+        kw
+      )
+    ).toBe(false);
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'Dear Mom - Thank You For Everything Blanket', category: 'Blanket' },
+        'Gift for Husband',
+        kw
+      )
+    ).toBe(false);
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'MagicMani Nail Art Pens For Kids', category: 'Toys' },
+        'Gift for Husband',
+        kw
+      )
+    ).toBe(false);
+    expect(
+      matchesSmartNicheSubject(
+        { title: 'Carbon Fiber Pickleball Paddle Pro 16mm', category: 'Sports' },
+        'Pickleball Paddle',
+        ['pickleball paddle']
+      )
+    ).toBe(true);
+
+    const repo = new CommerceResearchRepository();
+    const ws = await repo.createWorkspace({
+      name: 'Gift For Husband WS',
+      slug: 'gift-for-husband-ws',
+      targetMarket: 'US',
+      reportingCurrency: 'USD',
+      objective: 'Test trendIntel persistence',
+      leadOwner: 'Tester',
+      tags: ['test'],
+      isDemo: false,
+      dataMode: DataMode.USER_ENTERED,
+    });
+    const createdNiche = await repo.createNiche({
+      workspaceId: ws.id,
+      name: 'Gift for Husband',
+      keywords: kw,
+      targetMarkets: ['US'],
+      trendIntel: {
+        updatedAt: '2026-12-15T02:00:00.000Z',
+        breakoutKeywords: [{ query: 'personalized gift for husband', growthLabel: '+250%' }],
+        topProductFormats: ['Pocket Hug'],
+        winningAngles: ['Sentimental message'],
+        priceSweetSpot: { min: 19.99, median: 29.95, max: 59.99, currency: 'USD', sampleSize: 8 },
+        recommendedActionVi: 'Test 3 top items',
+      },
+    });
+    expect(createdNiche.trendIntel?.breakoutKeywords[0]?.growthLabel).toBe('+250%');
+    expect(createdNiche.trendIntel?.priceSweetSpot?.median).toBe(29.95);
+
+    // Oversized AI brief items clamp safely without schema failure
+    const parsedLongIntel = NicheTrendIntelSchema.safeParse({
+      breakoutKeywords: [{ query: 'personalized gift for husband', growthLabel: '+250%' }],
+      topProductFormats: ['X'.repeat(400), '   '],
+      winningAngles: ['Y'.repeat(500)],
+      recommendedActionVi: 'Z'.repeat(2500),
+    });
+    expect(parsedLongIntel.success).toBe(true);
+    if (parsedLongIntel.success) {
+      expect(parsedLongIntel.data.topProductFormats).toHaveLength(1);
+      expect(parsedLongIntel.data.topProductFormats[0]!.length).toBe(220);
+      expect(parsedLongIntel.data.winningAngles[0]!.length).toBe(360);
+    }
+
+    // Multi-day Keepa salesRank timeline stays in catalog tab for R14->R1 sparkline inspection
+    expect(
+      detectProductTrendPlatform(
+        {
+          url: 'https://www.amazon.com/dp/B09KEEPATEST',
+          observations: [
+            { observedAt: '2026-12-08T00:00:00.000Z', salesRank: 45, rankSource: 'keepa', dataMode: DataMode.OBSERVED },
+            { observedAt: '2026-12-15T00:00:00.000Z', salesRank: 12, rankSource: 'keepa', dataMode: DataMode.OBSERVED },
+          ] as any,
+        },
+        'keepa'
+      )
+    ).toBe('catalog');
+
+    // Meta DPA {{product.name}} placeholders strip cleanly in Ad Velocity clusters
+    const dpaClusters = clusterAdsByVelocity([
+      {
+        id: 'dpa-1',
+        advertiserName: 'Historic Newspaper US',
+        headline: '{{product.name}}',
+        adCopy: 'Original Birthday Newspaper Book Gift For Husband',
+        landingUrl: 'https://historic-newspapers.com/products/birthday-newspaper-book',
+        activeDays: 21,
+      },
+    ]);
+    expect(dpaClusters[0]!.conceptTitle).not.toContain('{{');
+    expect(dpaClusters[0]!.conceptTitle).toContain('Original Birthday Newspaper Book');
   });
 });

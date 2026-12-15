@@ -174,7 +174,7 @@ export interface RankSnapshotInput {
   dataMode?: ProductObservation['dataMode'];
 }
 
-const REPO_SCHEMA_REV = 'trend-hunter-2026-12-15-v3';
+const REPO_SCHEMA_REV = 'trend-hunter-2026-12-15-v4';
 
 export class CommerceResearchRepository {
   readonly __repoRev = REPO_SCHEMA_REV;
@@ -348,6 +348,7 @@ export class CommerceResearchRepository {
         description: data.description || existing.description,
         keywords: mergedKeywords,
         targetMarkets: data.targetMarkets?.length ? data.targetMarkets : existing.targetMarkets,
+        trendIntel: data.trendIntel ?? existing.trendIntel,
       });
       return updated || existing;
     }

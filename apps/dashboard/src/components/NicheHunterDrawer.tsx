@@ -270,6 +270,34 @@ export function NicheHunterDrawer({
         }
       }
       const storesToIngest = [...storesByDomain.values()];
+      const trendIntelPayload =
+        discovery && ((discovery.breakoutKeywords?.length || 0) > 0 || discovery.trendBrief)
+          ? {
+              updatedAt: new Date().toISOString(),
+              breakoutKeywords: (discovery.breakoutKeywords || [])
+                .map((bk) => ({
+                  query: String(bk.query || '').trim().slice(0, 160),
+                  growthLabel: String(bk.growthLabel || '').trim().slice(0, 60),
+                  intentTag: bk.intentTag ? String(bk.intentTag).trim().slice(0, 60) : undefined,
+                  source: bk.source ? String(bk.source).trim().slice(0, 60) : undefined,
+                }))
+                .filter((bk) => bk.query.length > 0)
+                .slice(0, 20),
+              topProductFormats: (discovery.trendBrief?.topProductFormats || [])
+                .map((s) => String(s || '').trim().slice(0, 220))
+                .filter(Boolean)
+                .slice(0, 15),
+              winningAngles: (discovery.trendBrief?.winningAngles || [])
+                .map((s) => String(s || '').trim().slice(0, 360))
+                .filter(Boolean)
+                .slice(0, 12),
+              priceSweetSpot: discovery.trendBrief?.priceSweetSpot,
+              recommendedActionVi: discovery.trendBrief?.recommendedActionVi
+                ? String(discovery.trendBrief.recommendedActionVi).trim().slice(0, 2000)
+                : undefined,
+              provider: discovery.trendBrief?.provider ? String(discovery.trendBrief.provider).trim().slice(0, 80) : undefined,
+            }
+          : undefined;
 
       const response = await fetch('/api/niches/ingest', {
         method: 'POST',
@@ -282,6 +310,7 @@ export function NicheHunterDrawer({
           stores: storesToIngest,
           products: productsToIngest,
           ads: !onlyCreateNiche && includeAds && discovery ? discovery.ads : [],
+          trendIntel: trendIntelPayload,
         }),
       });
       const res = await response.json().catch(() => null);

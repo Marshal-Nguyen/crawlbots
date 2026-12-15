@@ -65,6 +65,46 @@ export const WorkspaceUpdateSchema = z.object({
 });
 export type WorkspaceUpdateInput = z.infer<typeof WorkspaceUpdateSchema>;
 
+const clampTrimmed = (max: number) =>
+  z
+    .string()
+    .transform((s) => s.trim().slice(0, max));
+
+export const NicheTrendIntelSchema = z.object({
+  updatedAt: z.string().optional(),
+  breakoutKeywords: z
+    .array(
+      z.object({
+        query: clampTrimmed(160).pipe(z.string().min(1)),
+        growthLabel: clampTrimmed(60),
+        intentTag: clampTrimmed(60).optional(),
+        source: clampTrimmed(60).optional(),
+      })
+    )
+    .transform((arr) => arr.slice(0, 25))
+    .default([]),
+  topProductFormats: z
+    .array(z.string())
+    .transform((arr) => arr.map((s) => s.trim().slice(0, 220)).filter(Boolean).slice(0, 15))
+    .default([]),
+  winningAngles: z
+    .array(z.string())
+    .transform((arr) => arr.map((s) => s.trim().slice(0, 360)).filter(Boolean).slice(0, 12))
+    .default([]),
+  priceSweetSpot: z
+    .object({
+      min: z.number().nullable(),
+      median: z.number().nullable(),
+      max: z.number().nullable(),
+      currency: clampTrimmed(10).default('USD'),
+      sampleSize: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  recommendedActionVi: clampTrimmed(2000).optional(),
+  provider: clampTrimmed(80).optional(),
+});
+export type NicheTrendIntel = z.infer<typeof NicheTrendIntelSchema>;
+
 export const NicheSchema = z.object({
   id: EntityIdSchema,
   workspaceId: EntityIdSchema,
@@ -72,6 +112,7 @@ export const NicheSchema = z.object({
   description: z.string().max(400).optional(),
   keywords: z.array(z.string().min(1).max(80)).default([]),
   targetMarkets: z.array(z.string().min(2).max(2)).default(['US']),
+  trendIntel: NicheTrendIntelSchema.optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
 });

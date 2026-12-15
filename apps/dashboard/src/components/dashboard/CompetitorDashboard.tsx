@@ -3,7 +3,13 @@
 import React, { useMemo } from 'react';
 import type { Ad, Experiment, NicheDefinition, Product, Store, Workspace } from '@crh/shared';
 import { getMarketDisplay, RankSignalType } from '@crh/shared';
-import { buildNicheRadar } from '@crh/analysis';
+import {
+  buildNicheRadar,
+  clusterAdsByVelocity,
+  detectProductTrendPlatform,
+  isMultiPlatformTrendProduct,
+  matchesSmartNicheSubject,
+} from '@crh/analysis';
 import {
   ArrowRight,
   TrendingDown,
@@ -23,7 +29,7 @@ import {
 import { buildCompetitorInsights } from '../../lib/competitor-insights';
 import { GroupPriceChart } from './GroupPriceChart';
 import { QuickCrawlBar } from '../QuickCrawlBar';
-import { SignalBadge } from '../NicheRadarView';
+import { SignalBadge, type RadarDataTab } from '../NicheRadarView';
 
 // Validated categorical palette (dataviz validator: all checks pass on the light surface).
 const COMPANY_COLOR = '#0d9488';
@@ -39,7 +45,7 @@ interface Props {
   isAdmin?: boolean;
   onNavigate: (tab: string) => void;
   onOpenNicheHunter?: () => void;
-  onOpenRadarFiltered?: (opts: { signal?: string; niche?: string }) => void;
+  onOpenRadarFiltered?: (opts: { signal?: string; niche?: string; radarMode?: RadarDataTab }) => void;
   onOpenProduct: (product: Product) => void;
   onStoreCreated?: (store: Store) => void;
   onJobEnqueued?: (job: any) => void;
@@ -93,12 +99,36 @@ export function CompetitorDashboard({
     return (id: string) => (id === 'own' ? COMPANY_COLOR : map.get(id) ?? '#94a3b8');
   }, [stores]);
 
+  const singleCustomNiche = customNiches.length === 1 ? customNiches[0]! : null;
+  const intelCustomNiche = useMemo(
+    () => customNiches.find((c) => (c.trendIntel?.breakoutKeywords?.length || 0) > 0 || c.trendIntel) || singleCustomNiche,
+    [customNiches, singleCustomNiche]
+  );
+  const trendHunterProducts = useMemo(
+    () => products.filter((p) => isMultiPlatformTrendProduct(p)),
+    [products]
+  );
+  const catalogProductsCount = Math.max(0, products.length - trendHunterProducts.length);
+  const adClustersCount = useMemo(() => clusterAdsByVelocity(ads).length, [ads]);
+  const topBreakoutKw = intelCustomNiche?.trendIntel?.breakoutKeywords?.[0] || null;
+
+  const topSignals = useMemo(() => {
+    const tracked = nicheRadar.entries.filter((e) => e.metrics.signal !== RankSignalType.UNTRACKED);
+    if (!singleCustomNiche) return tracked.slice(0, 6);
+    const onNiche = tracked.filter(
+      (e) =>
+        isMultiPlatformTrendProduct(e.product, e.metrics.rankSource) ||
+        matchesSmartNicheSubject(e.product, singleCustomNiche.name, singleCustomNiche.keywords || [])
+    );
+    return (onNiche.length > 0 ? onNiche : tracked).slice(0, 6);
+  }, [nicheRadar.entries, singleCustomNiche]);
+
   const { kpis } = insights;
   const openHunter = () => {
     if (onOpenNicheHunter) onOpenNicheHunter();
     else onNavigate('niche-radar');
   };
-  const openRadar = (opts?: { signal?: string; niche?: string }) => {
+  const openRadar = (opts?: { signal?: string; niche?: string; radarMode?: RadarDataTab }) => {
     if (opts && onOpenRadarFiltered) onOpenRadarFiltered(opts);
     else onNavigate('niche-radar');
   };
@@ -259,9 +289,6 @@ export function CompetitorDashboard({
    * ACTIVE WORKSPACE: Clean Niche-First Command Home (No forced company-store nagging)
    * ────────────────────────────────────────────────────────────────────────── */
   const hasTrackedRanks = nicheRadar.totals.trackedProducts > 0;
-  const topSignals = nicheRadar.entries
-    .filter((e) => e.metrics.signal !== RankSignalType.UNTRACKED)
-    .slice(0, 6);
   const activeNichesList = nicheRadar.niches.filter((n) => n.productCount > 0 || customNiches.some((c) => c.name === n.niche));
 
   const kpiCards = [
@@ -388,73 +415,126 @@ export function CompetitorDashboard({
         )}
       </header>
 
-      {/* Compact 3-Step Workflow Progress Bar (Always crystal clear what to do next) */}
-      <nav
-        aria-label="Tiến độ quy trình nghiên cứu"
-        className="grid grid-cols-1 md:grid-cols-3 gap-3"
-      >
-        <button
-          type="button"
-          onClick={openHunter}
-          className="crh-card-interactive p-4 text-left flex items-center justify-between gap-3"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-teal-700">
-              <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
-              Bước 1 · Nguồn dữ liệu
-            </div>
-            <div className="mt-1 text-xs font-bold text-slate-900 truncate">
-              {stores.length} store · {products.length.toLocaleString('en-US')} sản phẩm
-            </div>
-            <div className="text-[11px] text-slate-500">Săn thêm ngách hoặc dán URL mới</div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden />
-        </button>
+      {/* Crystal-Clear 4-Card Data Inspection Map ("Xem ở đâu?") */}
+      <section aria-label="Bản đồ kiểm tra dữ liệu nhanh" className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+            <Radar className="w-3.5 h-3.5 text-teal-600" aria-hidden />
+            Bản đồ Kiểm tra Nhanh — Bấm vào đúng mục bạn muốn xem
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('profit-calc')}
+            className="text-[11px] font-semibold text-teal-700 hover:underline inline-flex items-center gap-1"
+          >
+            <Calculator className="w-3 h-3" /> Sang bảng Tính lợi nhuận →
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => openRadar()}
-          className={`crh-card-interactive p-4 text-left flex items-center justify-between gap-3 ${
-            !hasTrackedRanks ? 'border-teal-500/40 ring-1 ring-teal-500/15' : ''
-          }`}
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-700">
-              <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden />
-              Bước 2 · Soi Radar R &amp; TR
+        <nav className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            type="button"
+            onClick={() =>
+              trendHunterProducts.length > 0
+                ? openRadar({ radarMode: 'trend_products', niche: singleCustomNiche?.name })
+                : openHunter()
+            }
+            className="crh-card-interactive p-4 text-left flex flex-col justify-between gap-2 border-amber-300/80 bg-gradient-to-br from-white to-amber-50/40"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-amber-800">
+                <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden />
+                1 · SP Trend Đa Sàn
+              </span>
+              <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-mono text-[11px] font-extrabold">
+                {trendHunterProducts.length} SP
+              </span>
             </div>
-            <div className="mt-1 text-xs font-bold text-slate-900 truncate">
-              {hasTrackedRanks
-                ? `${nicheRadar.totals.winning} SP Win · ${nicheRadar.totals.earlyTrend} Trend`
-                : 'Chưa có tín hiệu R/TR'}
+            <div>
+              <div className="text-xs font-extrabold text-slate-900">
+                Etsy · TikTok · Amazon · Web D2C
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                {trendHunterProducts.length > 0
+                  ? 'Xem danh sách SP lẻ đang hot & mở link gốc'
+                  : 'Bấm để quét SP đang trend đa sàn'}
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500">
-              {hasTrackedRanks ? 'Xem lịch sử R14→R1 & TR14→TR1' : 'Mở Radar bấm "Chụp R/TR" ngay'}
-            </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden />
-        </button>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('profit-calc')}
-          className="crh-card-interactive p-4 text-left flex items-center justify-between gap-3"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-sky-700">
-              <Calculator className="w-3.5 h-3.5 text-sky-600 shrink-0" aria-hidden />
-              Bước 3 · Chốt kèo &amp; Xuất file
+          <button
+            type="button"
+            onClick={() => openRadar({ radarMode: 'trend_products', niche: intelCustomNiche?.name })}
+            className="crh-card-interactive p-4 text-left flex flex-col justify-between gap-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-800">
+                <TrendingUp className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden />
+                2 · Google Trends &amp; AI
+              </span>
+              <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-mono text-[11px] font-extrabold">
+                {topBreakoutKw ? topBreakoutKw.growthLabel : 'Từ khóa'}
+              </span>
             </div>
-            <div className="mt-1 text-xs font-bold text-slate-900 truncate">
-              Tính lợi nhuận · Xuất Excel
+            <div>
+              <div className="text-xs font-extrabold text-slate-900 truncate">
+                {topBreakoutKw ? topBreakoutKw.query : 'Từ khóa ngách & Tầm giá'}
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Xem từ khóa tăng đột biến &amp; gợi ý phôi hàng
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500">
-              {experiments.length > 0 ? `${experiments.length} thử nghiệm đang theo dõi` : 'Kiểm tra biên lời trước khi test Ads'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openRadar({ radarMode: 'ads_velocity', niche: singleCustomNiche?.name })}
+            className="crh-card-interactive p-4 text-left flex flex-col justify-between gap-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-purple-800">
+                <Megaphone className="w-3.5 h-3.5 text-purple-600 shrink-0" aria-hidden />
+                3 · Quảng cáo Meta Ads
+              </span>
+              <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 font-mono text-[11px] font-extrabold">
+                {ads.length} Ads · {adClustersCount} Cụm
+              </span>
             </div>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden />
-        </button>
-      </nav>
+            <div>
+              <div className="text-xs font-extrabold text-slate-900">
+                Cụm Vít Ads &amp; Page đang chạy
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Xem nội dung quảng cáo thật &amp; trang đích
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openRadar({ radarMode: 'store_catalog', niche: singleCustomNiche?.name })}
+            className="crh-card-interactive p-4 text-left flex flex-col justify-between gap-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-teal-800">
+                <StoreIcon className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
+                4 · Kho Shop Đối thủ
+              </span>
+              <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 font-mono text-[11px] font-extrabold">
+                {stores.length} Shop · {catalogProductsCount.toLocaleString('en-US')} SP
+              </span>
+            </div>
+            <div>
+              <div className="text-xs font-extrabold text-slate-900">
+                Catalog &amp; Rank R14→R1 / TR
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Đã tự lọc riêng sản phẩm đúng chủ đề ngách
+              </div>
+            </div>
+          </button>
+        </nav>
+      </section>
 
       {/* 4 Actionable Niche Research KPI Cards */}
       <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -513,30 +593,62 @@ export function CompetitorDashboard({
 
         {topSignals.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {topSignals.map((entry) => (
-              <button
-                key={entry.product.id}
-                type="button"
-                onClick={() => onOpenProduct(entry.product)}
-                className="p-3.5 rounded-xl border border-slate-200/80 hover:border-teal-300 bg-slate-50/50 hover:bg-white text-left transition-colors space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md truncate max-w-[140px]">
-                    {entry.niche}
-                  </span>
-                  <SignalBadge signal={entry.metrics.signal} compact />
-                </div>
-                <div className="text-xs font-bold text-slate-900 line-clamp-1">{entry.product.title}</div>
-                <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 tabular-nums">
-                  <span>
-                    R: <strong className="text-slate-900">{entry.metrics.rCurrent != null ? `#${entry.metrics.rCurrent}` : '—'}</strong>
-                    {' · '}
-                    TR: <strong className="text-amber-700">{entry.metrics.trCurrent != null ? `#${entry.metrics.trCurrent}` : '—'}</strong>
-                  </span>
-                  <span className="text-slate-400 truncate max-w-[110px]">{entry.storeName}</span>
-                </div>
-              </button>
-            ))}
+            {topSignals.map((entry) => {
+              const plat = detectProductTrendPlatform(entry.product, entry.metrics.rankSource);
+              const platBadge =
+                plat === 'etsy'
+                  ? '🟠 Etsy'
+                  : plat === 'tiktok'
+                    ? '🎵 TikTok'
+                    : plat === 'shopify_d2c'
+                      ? '🛍️ Web D2C'
+                      : plat === 'amazon'
+                        ? '📦 Amazon'
+                        : plat === 'google_shopping'
+                          ? '🔎 Shopping'
+                          : '🏪 Shop Đối thủ';
+              return (
+                <button
+                  key={entry.product.id}
+                  type="button"
+                  onClick={() => onOpenProduct(entry.product)}
+                  className="p-3.5 rounded-xl border border-slate-200/80 hover:border-teal-300 bg-slate-50/50 hover:bg-white text-left transition-colors space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[10px] font-bold text-slate-700 bg-white border border-slate-200 px-1.5 py-0.5 rounded-md shrink-0">
+                        {platBadge}
+                      </span>
+                      <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md truncate max-w-[115px]">
+                        {entry.niche}
+                      </span>
+                    </div>
+                    <SignalBadge signal={entry.metrics.signal} compact />
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 line-clamp-1">{entry.product.title}</div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 tabular-nums">
+                    <span>
+                      {plat === 'catalog' ? (
+                        <>
+                          R: <strong className="text-slate-900">{entry.metrics.rCurrent != null ? `#${entry.metrics.rCurrent}` : '—'}</strong>
+                          {' · '}
+                        </>
+                      ) : null}
+                      TR: <strong className="text-amber-700">{entry.metrics.trCurrent != null ? `#${entry.metrics.trCurrent}` : '—'}</strong>
+                      {entry.product.salePrice != null ? (
+                        <>
+                          {' · '}
+                          <strong className="text-slate-900">
+                            {formatMoney(entry.product.salePrice, entry.product.currency)} {entry.product.currency || ''}
+                          </strong>
+                        </>
+                      ) : null}
+                    </span>
+                    <span className="text-slate-400 truncate max-w-[105px]">{entry.storeName}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

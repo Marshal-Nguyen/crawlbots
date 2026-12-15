@@ -140,6 +140,198 @@ export function matchesCustomNiche(haystackLower: string, niche: Pick<NicheDefin
   return terms.some((term) => haystackLower.includes(term));
 }
 
+export type TrendPlatformKind = 'etsy' | 'tiktok' | 'shopify_d2c' | 'amazon' | 'google_shopping' | 'catalog';
+
+export function detectProductTrendPlatform(
+  product: Pick<Product, 'url' | 'observations'>,
+  rankSource?: string | null
+): TrendPlatformKind {
+  const obsList = product.observations || [];
+  const sources = [rankSource || '', ...obsList.map((o) => o.rankSource || '')]
+    .join(' ')
+    .toLowerCase();
+
+  if (sources.includes('trend_hunter:etsy') || sources.includes('etsy_trend')) return 'etsy';
+  if (sources.includes('trend_hunter:tiktok') || sources.includes('tiktok_creative')) return 'tiktok';
+  if (sources.includes('trend_hunter:shopify_d2c')) return 'shopify_d2c';
+  if (sources.includes('trend_hunter:amazon')) return 'amazon';
+  if (sources.includes('trend_hunter:google_shopping')) return 'google_shopping';
+
+  // Keep products with multi-checkpoint salesRank (R) timelines (e.g. Keepa / Kalodata multi-day CSV imports) in Store/Rank Catalog
+  const hasSalesRankHistory = obsList.filter((o) => o.salesRank != null).length >= 2;
+  if (hasSalesRankHistory) return 'catalog';
+
+  if (sources.includes('kalodata')) return 'tiktok';
+  if (sources.includes('keepa')) return 'amazon';
+
+  const rawUrl = (product.url || '').toLowerCase();
+  if (/https?:\/\/(?:www\.)?etsy\.com\//i.test(rawUrl)) return 'etsy';
+  if (/https?:\/\/(?:www\.|vm\.)?tiktok\.com\//i.test(rawUrl)) return 'tiktok';
+  if (/https?:\/\/(?:www\.)?amazon\.[a-z.]+\//i.test(rawUrl)) return 'amazon';
+  if (/https?:\/\/(?:www\.)?google\.[a-z.]+\/shopping/i.test(rawUrl) || rawUrl.includes('shopping.google.')) {
+    return 'google_shopping';
+  }
+  return 'catalog';
+}
+
+export function isMultiPlatformTrendProduct(
+  product: Pick<Product, 'url' | 'observations'>,
+  rankSource?: string | null
+): boolean {
+  return detectProductTrendPlatform(product, rankSource) !== 'catalog';
+}
+
+const GENERIC_NICHE_STOPWORDS = new Set([
+  'gift',
+  'gifts',
+  'for',
+  'my',
+  'our',
+  'your',
+  'the',
+  'a',
+  'an',
+  'to',
+  'from',
+  'of',
+  'with',
+  'and',
+  'or',
+  'in',
+  'on',
+  'at',
+  'by',
+  'best',
+  'top',
+  'new',
+  'hot',
+  'trending',
+  'trend',
+  'unique',
+  'funny',
+  'cute',
+  'cool',
+  'luxury',
+  'custom',
+  'customized',
+  'customizable',
+  'personalized',
+  'personalize',
+  'idea',
+  'ideas',
+  'present',
+  'presents',
+  'item',
+  'items',
+  'product',
+  'products',
+  'shop',
+  'store',
+  'buy',
+  'sale',
+  'day',
+  'birthday',
+  'christmas',
+  'xmas',
+  'holiday',
+  'quà',
+  'tặng',
+  'cho',
+  'của',
+  'đẹp',
+  'mới',
+]);
+
+const RECIPIENT_ROLE_PATTERNS: Array<{ role: string; pattern: RegExp; relatedPattern?: RegExp }> = [
+  {
+    role: 'husband',
+    pattern: /\bhusband\b|\bhubby\b/i,
+    relatedPattern: /\bfor him\b|\bboyfriend\b|\bsoulmate\b|\bcouples?\b|\banniversary\b/i,
+  },
+  { role: 'wife', pattern: /\bwife\b|\bwifey\b/i },
+  { role: 'daughter', pattern: /\bdaughters?\b/i },
+  { role: 'son', pattern: /\bsons?\b/i },
+  { role: 'mom', pattern: /\bmom\b|\bmother\b|\bmama\b|\bmum\b/i },
+  { role: 'dad', pattern: /\bdad\b|\bfather\b|\bpapa\b|\bdaddy\b/i },
+  { role: 'grandma', pattern: /\bgrandma\b|\bgrandmother\b|\bnana\b|\bgigi\b/i },
+  { role: 'grandpa', pattern: /\bgrandpa\b|\bgrandfather\b/i },
+  { role: 'granddaughter', pattern: /\bgranddaughters?\b/i },
+  { role: 'grandson', pattern: /\bgrandsons?\b/i },
+  { role: 'sister', pattern: /\bsisters?\b/i },
+  { role: 'brother', pattern: /\bbrothers?\b/i },
+];
+
+function escapeRegex(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractCoreNicheTokens(nicheName: string, keywords: string[]): string[] {
+  const tokenize = (text: string) =>
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 3 && !GENERIC_NICHE_STOPWORDS.has(t));
+
+  const primary = Array.from(new Set(tokenize(nicheName)));
+  if (primary.length > 0) return primary;
+  return Array.from(new Set(keywords.flatMap((kw) => tokenize(kw)))).slice(0, 8);
+}
+
+/**
+ * Smart subject-relevance check for filtering whole-store competitor catalogs:
+ * - Matches core subject tokens (e.g. "husband" from "Gift for Husband", "pickleball" from "Pickleball Paddle")
+ *   even when competitor titles use "To My Husband - Necklace" instead of the exact phrase "gift for husband".
+ * - Blocks mutually exclusive family/recipient items (e.g. "To My Daughter", "Dear Mom", "To My Wife" without "Husband")
+ *   when the researched niche specifically targets "Husband".
+ */
+export function matchesSmartNicheSubject(
+  product: Pick<Product, 'title' | 'category' | 'brand'>,
+  nicheName: string,
+  keywords: string[] = []
+): boolean {
+  const cleanNiche = nicheName.trim();
+  if (!cleanNiche) return true;
+
+  const titleText = `${product.title || ''} ${product.category || ''} ${product.brand || ''}`;
+  const haystackLower = titleText.toLowerCase();
+
+  const nicheCorpus = `${cleanNiche} ${keywords.join(' ')}`;
+  const targetRoles = RECIPIENT_ROLE_PATTERNS.filter((r) => r.pattern.test(nicheCorpus));
+
+  if (targetRoles.length > 0) {
+    // Direct hit on any target recipient role (e.g. "To My Husband", "Wife/Husband")
+    if (targetRoles.some((r) => r.pattern.test(titleText))) {
+      return true;
+    }
+    // If product explicitly names a DIFFERENT family recipient role (e.g. "To My Daughter", "Dear Mom", "To My Wife"), exclude it
+    const mentionsOtherRole = RECIPIENT_ROLE_PATTERNS.some(
+      (r) => !targetRoles.includes(r) && r.pattern.test(titleText)
+    );
+    if (mentionsOtherRole) {
+      return false;
+    }
+    // Allow closely related couple/recipient terms (e.g. "Anniversary Gift For Couple", "Gift For Him") when no conflicting role exists
+    if (targetRoles.some((r) => r.relatedPattern && r.relatedPattern.test(titleText))) {
+      return true;
+    }
+  }
+
+  if (matchesCustomNiche(haystackLower, { name: cleanNiche, keywords })) {
+    return true;
+  }
+
+  const coreTokens = extractCoreNicheTokens(cleanNiche, keywords);
+  if (coreTokens.length === 0) return true;
+
+  return coreTokens.some((token) => {
+    if (/^[a-z0-9]+$/i.test(token)) {
+      return new RegExp(`\\b${escapeRegex(token)}s?\\b`, 'i').test(titleText);
+    }
+    return haystackLower.includes(token);
+  });
+}
+
 export function classifyProductNiche(
   product: Pick<Product, 'title' | 'category' | 'brand' | 'niche'>,
   store?: Pick<Store, 'niche' | 'tags' | 'name'> | null,

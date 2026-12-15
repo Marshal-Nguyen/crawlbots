@@ -228,7 +228,9 @@ export function clusterAdsByVelocity(
         if (it.activeDays >= 14) provenAds14dPlus++;
         if (maxActiveDays === null || it.activeDays > maxActiveDays) maxActiveDays = it.activeDays;
       }
-      const hookCandidate = (it.ad.hookText || it.ad.headline || '').trim();
+      const cleanDpa = (s?: string | null) =>
+        (s || '').replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' ').replace(/^[\s\-–—:|·,]+|[\s\-–—:|·,]+$/g, '').trim();
+      const hookCandidate = cleanDpa(it.ad.hookText) || cleanDpa(it.ad.adCopy) || cleanDpa(it.ad.headline);
       const hookNorm = hookCandidate.toLowerCase().slice(0, 60);
       if (hookCandidate.length >= 6 && !seenHooks.has(hookNorm) && hooks.length < 3) {
         seenHooks.add(hookNorm);
@@ -242,9 +244,16 @@ export function clusterAdsByVelocity(
       .map(([tok]) => tok);
 
     const leadItem = bucket.items[0]!.ad;
+    const stripDpa = (s?: string | null) =>
+      (s || '').replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' ').replace(/^[\s\-–—:|·,]+|[\s\-–—:|·,]+$/g, '').trim();
+    const cleanLeadTitle = stripDpa(leadItem.headline) || stripDpa(leadItem.hookText) || stripDpa(leadItem.adCopy);
     const conceptTitle =
-      (leadItem.headline || leadItem.hookText || '').trim().slice(0, 96) ||
-      (topTokens.length ? topTokens.map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(' · ') : 'Cụm Creative đang chạy');
+      cleanLeadTitle.slice(0, 96) ||
+      (topTokens.length
+        ? topTokens.map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(' · ')
+        : leadItem.advertiserName
+          ? `Quảng cáo Dynamic · ${leadItem.advertiserName}`
+          : 'Cụm Creative đang chạy');
 
     const totalAds = bucket.items.length;
     const uniqueAdvertisers = Math.max(1, advertiserSet.size);
