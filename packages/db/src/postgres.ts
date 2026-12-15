@@ -631,7 +631,7 @@ export async function queryProductsPageInPostgres(
       break;
     case 'newest':
     default:
-      orderBy = sql`COALESCE(payload->'observations'->0->>'observedAt', payload->>'updatedAt', '') DESC, updated_at DESC, id ASC`;
+      orderBy = sql`updated_at DESC, id ASC`;
       break;
   }
 

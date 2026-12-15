@@ -1665,9 +1665,9 @@ export class CommerceResearchRepository {
     const label = exp.campaignName || exp.productTitle || exp.id.slice(0, 8);
     const reason = `Đồng bộ từ thử nghiệm "${label}" (${exp.status})`;
     const decisionLog = [
-      { at: now, by: actor, from: prevProduct.workflowState, to: targetState, reason },
       ...(prevProduct.decisionLog || []),
-    ].slice(0, 50);
+      { at: now, by: actor, from: prevProduct.workflowState, to: targetState, reason },
+    ].slice(-50);
     this.products[prodIdx] = {
       ...prevProduct,
       workflowState: targetState,

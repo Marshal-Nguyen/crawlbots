@@ -272,7 +272,7 @@ describe('4. Completeness separation, Experiment-Product sync, Ad relinking, and
 
     let synced = await repo.getProductById(prod.id, wsId);
     expect(synced?.workflowState).toBe(ResearchWorkflowState.TESTING);
-    expect(synced?.decisionLog?.[0]?.to).toBe(ResearchWorkflowState.TESTING);
+    expect(synced?.decisionLog?.at(-1)?.to).toBe(ResearchWorkflowState.TESTING);
 
     await repo.updateExperiment(exp.id, { status: 'continue', owner: 'Media Buyer' }, prod.id);
     synced = await repo.getProductById(prod.id, wsId);
