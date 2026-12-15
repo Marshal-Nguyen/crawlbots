@@ -21,8 +21,12 @@ import {
 } from '@/components/WorkspaceManagePanel';
 import { NicheRadarView, type NicheRadarLaunchIntent, type RankSnapshotPayload } from '@/components/NicheRadarView';
 import { NicheHunterDrawer, type NicheIngestResult } from '@/components/NicheHunterDrawer';
+import { RndGuideCenter, type RndProgressStats } from '@/components/RndGuideCenter';
 import { buildOccasionHuntPrefill, type NicheHunterLaunchPrefill } from '@/lib/occasion-hunt';
+import { buildDriverStepsForTab, type GuideTabId } from '@/lib/rnd-tour-guides';
 import { SectionTabs } from '@/components/SectionTabs';
+import { driver as createDriver, type Driver } from 'driver.js';
+import 'driver.js/dist/driver.css';
 import { CompetitorDashboard } from '@/components/dashboard/CompetitorDashboard';
 import { ensureCrawlHostAllowed } from '@/lib/collection-hosts';
 import { jobTotalsFromList, RECENT_FINISHED_JOBS, summarizeJobTotals, type JobTotals } from '@/lib/job-totals';
@@ -132,6 +136,10 @@ export default function DashboardPage() {
   const [hunterInitialNiche, setHunterInitialNiche] = useState<NicheDefinition | null>(null);
   const [hunterPrefill, setHunterPrefill] = useState<NicheHunterLaunchPrefill | null>(null);
   const [productsRefreshNonce, setProductsRefreshNonce] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [tourBannerDismissed, setTourBannerDismissed] = useState(true);
+  const driverRef = useRef<Driver | null>(null);
+  const tourTimerRef = useRef<number | null>(null);
   const [advertiserIntelIntent, setAdvertiserIntelIntent] = useState<{
     query: string;
     country?: string;
@@ -1092,6 +1100,91 @@ export default function DashboardPage() {
     setHunterPrefill(null);
   }, [activeWorkspaceId]);
 
+  // First-visit non-intrusive RnD guide prompt (remembered per user in localStorage)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return;
+    const seen = window.localStorage.getItem(`crh-rnd-tour-seen:${user.id}`);
+    setTourBannerDismissed(seen === '1');
+  }, [user?.id]);
+
+  const markTourSeen = useCallback(() => {
+    setTourBannerDismissed(true);
+    if (typeof window !== 'undefined' && user?.id) {
+      window.localStorage.setItem(`crh-rnd-tour-seen:${user.id}`, '1');
+    }
+  }, [user?.id]);
+
+  const stopActiveTour = useCallback(() => {
+    if (tourTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(tourTimerRef.current);
+      tourTimerRef.current = null;
+    }
+    if (driverRef.current) {
+      try {
+        driverRef.current.destroy();
+      } catch {
+        // ignore if already destroyed
+      }
+      driverRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopActiveTour, [stopActiveTour]);
+
+  const startTourForTab = useCallback(
+    (tabId: GuideTabId) => {
+      stopActiveTour();
+      markTourSeen();
+      const needsSwitch = activeTab !== tabId;
+      if (needsSwitch) {
+        setActiveTab(tabId);
+        updateUrlParams(activeWorkspaceId, tabId, selectedProductId);
+        if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+      }
+      if (typeof window === 'undefined') return;
+      tourTimerRef.current = window.setTimeout(() => {
+        tourTimerRef.current = null;
+        const steps = buildDriverStepsForTab(tabId);
+        const d = createDriver({
+          showProgress: true,
+          animate: true,
+          smoothScroll: true,
+          allowClose: true,
+          stagePadding: 6,
+          stageRadius: 14,
+          popoverClass: 'crh-driver-popover',
+          nextBtnText: 'Tiếp theo →',
+          prevBtnText: '← Quay lại',
+          doneBtnText: 'Đã hiểu ✓',
+          progressText: 'Bước {{current}} / {{total}}',
+          steps,
+          onDestroyed: () => {
+            if (driverRef.current === d) driverRef.current = null;
+          },
+        });
+        driverRef.current = d;
+        d.drive();
+      }, needsSwitch ? 260 : 120);
+    },
+    [activeTab, activeWorkspaceId, markTourSeen, selectedProductId, stopActiveTour]
+  );
+
+  const rndProgress: RndProgressStats = useMemo(() => {
+    const hasTracked = currentProducts.some(
+      (p) => (p.salesRank != null && p.salesRank > 0) || (p.trendingRank != null && p.trendingRank > 0) || (p.observations || []).some((o) => o.salesRank != null || o.trendingRank != null)
+    );
+    const hasShortlist = currentProducts.some(
+      (p) => !!p.workflowState && p.workflowState !== ResearchWorkflowState.DISCOVERED && p.workflowState !== ResearchWorkflowState.REJECT
+    );
+    return {
+      hasStoresOrProducts: currentStores.length > 0 || currentProducts.length > 0,
+      hasTrackedRanks: hasTracked,
+      hasShortlist,
+      hasEvaluated: currentScorecards.length > 0 || currentCostScenarios.length > 0,
+      hasExperiments: currentExperiments.length > 0,
+    };
+  }, [currentStores.length, currentProducts, currentScorecards.length, currentCostScenarios.length, currentExperiments.length]);
+
   if(needsLogin)return <LoginView/>;
   if(loadError)return (
     <main className="min-h-screen flex items-center justify-center p-8 bg-[#f3f5f9]">
@@ -1454,7 +1547,48 @@ export default function DashboardPage() {
             goToTab('products');
           }}
           onNavigateTab={goToTab}
+          onOpenGuide={() => setGuideOpen(true)}
         />
+
+        {!tourBannerDismissed && activeTab === 'overview' && (
+          <div
+            role="region"
+            aria-label="Gợi ý hướng dẫn nhanh cho RnD"
+            className="mx-4 sm:mx-6 lg:mx-7 mt-3 rounded-2xl border border-coral-200/80 bg-coral-50/75 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs shadow-xs"
+          >
+            <div className="min-w-0 text-slate-800">
+              <strong className="text-coral-700">Mới dùng hệ thống?</strong>{' '}
+              Xem chỉ dẫn trực quan 6 khu vực &amp; quy tắc ra quyết định RnD (60 giây), hoặc mở lại bất cứ lúc nào từ nút <strong>?</strong> trên thanh trên cùng.
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => startTourForTab('overview')}
+                className="crh-btn-coral-soft px-3 py-1.5 text-[11px]"
+              >
+                ▶ Bắt đầu Tour 60s
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  markTourSeen();
+                  setGuideOpen(true);
+                }}
+                className="crh-btn-secondary px-3 py-1.5 text-[11px]"
+              >
+                Mở Sổ tay RnD
+              </button>
+              <button
+                type="button"
+                onClick={markTourSeen}
+                aria-label="Ẩn gợi ý hướng dẫn"
+                className="px-2 py-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white/80 transition-colors"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
 
         {mutationNotice && (
           <div
@@ -1841,6 +1975,15 @@ export default function DashboardPage() {
           initialNiche={hunterInitialNiche}
           prefill={hunterPrefill}
           onIngested={handleNicheIngested}
+        />
+
+        <RndGuideCenter
+          open={guideOpen}
+          onClose={() => setGuideOpen(false)}
+          activeTab={activeTab}
+          progress={rndProgress}
+          onStartTourForTab={startTourForTab}
+          onNavigateTab={goToTab}
         />
 
         {/* Clean Global Footer */}

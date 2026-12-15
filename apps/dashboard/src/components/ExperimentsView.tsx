@@ -690,7 +690,7 @@ export function ExperimentsView({
       </section>
 
       {/* Portfolio KPI Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div data-tour="experiments-portfolio" className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="crh-card p-4">
           <div className="text-[11px] font-semibold text-slate-500">Tổng đã chi</div>
           <div className="mt-1 text-xl font-extrabold font-mono tabular-nums text-slate-900">
@@ -747,7 +747,7 @@ export function ExperimentsView({
 
       {/* Empty State */}
       {experiments.length === 0 ? (
-        <div className="crh-card p-12 text-center space-y-3.5">
+        <div data-tour="experiments-list" className="crh-card p-12 text-center space-y-3.5">
           <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-emerald-600 flex items-center justify-center mx-auto">
             <FlaskConical className="w-7 h-7" />
           </div>
@@ -766,7 +766,7 @@ export function ExperimentsView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div data-tour="experiments-list" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {filteredExperiments.map((exp) => {
             const metrics = evaluateExperimentMetrics(exp);
             const cur = exp.currency || defaultCurrency;

@@ -196,6 +196,7 @@ export function ReportsView({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
+            data-tour="reports-import"
             onClick={() => {
               setIsImportModalOpen(true);
               setImportResult(null);
@@ -209,7 +210,7 @@ export function ReportsView({
       </div>
 
       {/* Analysis workbook: featured Signal Coral export */}
-      <div className="crh-card relative overflow-hidden p-6 border-coral-300/70 flex flex-col md:flex-row md:items-center justify-between gap-5">
+      <div data-tour="reports-export" className="crh-card relative overflow-hidden p-6 border-coral-300/70 flex flex-col md:flex-row md:items-center justify-between gap-5">
         <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-coral-500 via-amber-400 to-cerulean-400" />
         <div className="space-y-2">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">

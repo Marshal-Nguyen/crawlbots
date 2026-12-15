@@ -441,7 +441,7 @@ export function ProfitCalcView({
       </section>
 
       {/* Step 1: 4 Simple Core Inputs */}
-      <section className="crh-card p-5 sm:p-6 space-y-5">
+      <section data-tour="profit-inputs" className="crh-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
@@ -734,7 +734,7 @@ export function ProfitCalcView({
       </section>
 
       {/* Step 2: Plain-Vietnamese Instant Verdict */}
-      <section className="crh-card p-5 sm:p-6 space-y-4">
+      <section data-tour="profit-verdict" className="crh-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <h2 className="text-sm font-bold text-slate-900">
             2. Kết quả tính nhanh (Kịch bản Cơ sở)
@@ -887,7 +887,7 @@ export function ProfitCalcView({
 
       {/* Step 3: 3 Stress-Test Scenarios (Only shown once COGS is filled, or inside clean collapsible) */}
       {hasCogs && (
-        <section className="space-y-3">
+        <section data-tour="profit-scenarios" className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900">
               3. Kiểm tra độ bền lợi nhuận theo 3 kịch bản (Giá bán giữ nguyên)

@@ -700,7 +700,7 @@ export function AdsView({
 
       {/* Ad Velocity & Creative Replication Clusters */}
       {velocityClusters.length > 0 && (
-        <section className="crh-card p-4 space-y-2.5">
+        <section data-tour="ads-velocity" className="crh-card p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
               <Flame className="w-4 h-4 text-rose-600" />
@@ -760,7 +760,7 @@ export function AdsView({
       )}
 
       {/* Filter Bar */}
-      <div className="crh-card p-4 flex flex-wrap items-center gap-2.5">
+      <div data-tour="ads-filters" className="crh-card p-4 flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
           <input

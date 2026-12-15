@@ -499,7 +499,7 @@ export function OpportunityView({
           )}
 
           {/* 6 Tap-to-Score Rows */}
-          <div className="space-y-3.5">
+          <div data-tour="opportunity-criteria" className="space-y-3.5">
             {CRITERIA_GUIDES.map((item, idx) => {
               const currentVal = scores[item.key];
               const roundedSelected = currentVal !== null ? Math.round(currentVal) : null;
@@ -638,7 +638,7 @@ export function OpportunityView({
 
         {/* Right Column: Clear Traffic-Light Verdict & Next Actions */}
         <div className="space-y-5">
-          <div className="crh-card p-5 sm:p-6 space-y-4">
+          <div data-tour="opportunity-verdict" className="crh-card p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900">Kết luận chọn kèo</h2>
               <span className="font-mono text-[11px] font-bold text-slate-500">

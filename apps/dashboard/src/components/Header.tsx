@@ -15,6 +15,7 @@ import {
   Bell,
   ChevronRight,
   Flame,
+  HelpCircle,
   Layers,
   LogOut,
   Megaphone,
@@ -56,6 +57,7 @@ interface HeaderProps {
   onOpenNiche?: (nicheName: string) => void;
   onSearchAllProducts?: (query: string) => void;
   onNavigateTab?: (tab: string) => void;
+  onOpenGuide?: () => void;
 }
 
 export function Header({
@@ -84,6 +86,7 @@ export function Header({
   onOpenNiche,
   onSearchAllProducts,
   onNavigateTab,
+  onOpenGuide,
 }: HeaderProps) {
   const currentWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
   const [searchQuery, setSearchQuery] = useState('');
@@ -188,7 +191,7 @@ export function Header({
             {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
 
-          <div ref={searchBoxRef} className="relative flex-1 min-w-0">
+          <div ref={searchBoxRef} data-tour="header-search" className="relative flex-1 min-w-0">
             <div className="relative flex items-center min-w-0">
               <span className="pointer-events-none absolute left-1.5 w-7 h-7 rounded-full bg-[var(--crh-surface)] shadow-xs flex items-center justify-center text-[var(--crh-ink-muted)]">
                 <Search className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />
@@ -444,7 +447,7 @@ export function Header({
           )}
 
           {/* Workspace Switcher Pill */}
-          <div className="flex items-center gap-1.5 bg-[var(--crh-surface)] px-2.5 sm:px-3 h-9 rounded-full shadow-crh-pill min-w-0 overflow-hidden max-w-[136px] sm:max-w-[235px]">
+          <div data-tour="header-workspace" className="flex items-center gap-1.5 bg-[var(--crh-surface)] px-2.5 sm:px-3 h-9 rounded-full shadow-crh-pill min-w-0 overflow-hidden max-w-[120px] sm:max-w-[235px]">
             <Layers className="w-3.5 h-3.5 text-coral-500 shrink-0" strokeWidth={1.8} aria-hidden />
             <select
               id="workspace-switcher"
@@ -484,6 +487,19 @@ export function Header({
               className="w-9 h-9 rounded-full bg-[var(--crh-surface)] hover:bg-coral-50 text-[var(--crh-ink-secondary)] hover:text-coral-600 shadow-crh-pill inline-flex items-center justify-center shrink-0 transition-colors active:scale-[0.96]"
             >
               <Plus className="w-4 h-4" strokeWidth={1.9} aria-hidden />
+            </button>
+          )}
+
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              aria-label="Hướng dẫn sử dụng & Sổ tay RnD"
+              title="Hướng dẫn sử dụng & Sổ tay RnD"
+              className="h-9 w-9 xl:w-auto xl:px-3 rounded-full bg-[var(--crh-surface)] hover:bg-coral-50 text-[var(--crh-ink-secondary)] hover:text-coral-700 shadow-crh-pill inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors active:scale-[0.96]"
+            >
+              <HelpCircle className="w-4 h-4 text-coral-600" strokeWidth={1.9} aria-hidden />
+              <span className="hidden xl:inline text-xs font-semibold">Hướng dẫn</span>
             </button>
           )}
 

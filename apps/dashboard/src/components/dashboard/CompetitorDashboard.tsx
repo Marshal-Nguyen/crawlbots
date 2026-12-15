@@ -1121,7 +1121,7 @@ export function CompetitorDashboard({
         {/* LEFT COLUMN (~67%): 6-KPI Summary Bar + Smooth Interactive Chart + Physical Folder-Tabbed Table */}
         <div className="xl:col-span-8 space-y-4 min-w-0">
           {/* 1. Unified 6-Metric Horizontal KPI Bar (flush with top of Right Rail) */}
-          <dl className="crh-card grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-[var(--crh-border)] overflow-hidden">
+          <dl data-tour="overview-kpi" className="crh-card grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-[var(--crh-border)] overflow-hidden">
             {kpiStripItems.map((item) => (
               <button
                 key={item.label}
@@ -1157,7 +1157,7 @@ export function CompetitorDashboard({
 
             if (isCollapsed && nextOccasion) {
               return (
-                <section aria-label="Dịp sắp tới" className="crh-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <section data-tour="overview-occasions" aria-label="Dịp sắp tới" className="crh-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-xs">
                     <h2 className="font-bold text-[var(--crh-ink)] inline-flex items-center gap-1.5 shrink-0">
                       <Calendar className="w-3.5 h-3.5 text-coral-600" aria-hidden />
@@ -1195,7 +1195,7 @@ export function CompetitorDashboard({
             }
 
             return (
-              <section aria-label="Dịp sắp tới" className="crh-card p-4 space-y-3">
+              <section data-tour="overview-occasions" aria-label="Dịp sắp tới" className="crh-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-[13px] font-bold text-[var(--crh-ink)] inline-flex items-center gap-1.5">
                     <Calendar className="w-4 h-4 text-coral-600" aria-hidden />
@@ -1637,7 +1637,7 @@ export function CompetitorDashboard({
           </section>
 
           {/* 3. Physical Folder-Tabbed Intelligence Table (Dribbble floating white folder tab on studio canvas) */}
-          <section className="space-y-0">
+          <section data-tour="overview-signals-table" className="space-y-0">
             {/* Folder Tab Row sitting directly on the #ECEEF2 studio canvas */}
             <div className="flex flex-col 2xl:flex-row 2xl:items-end 2xl:justify-between gap-2 px-1">
               <div className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1924,7 +1924,7 @@ export function CompetitorDashboard({
         {/* RIGHT RAIL (~33%): 2 Stacked Tonal Bento Widgets (Dribbble Instagram + X.com pattern) */}
         <div className="xl:col-span-4 space-y-4 min-w-0">
           {/* Right Widget 1: Radar Ngách & Phủ sóng */}
-          <section className="crh-card-tonal p-4 space-y-3">
+          <section data-tour="overview-radar-card" className="crh-card-tonal p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <h2 className="text-sm font-bold text-[var(--crh-ink)] tracking-tight">Radar Ngách</h2>
               <div className="flex items-center gap-1.5">

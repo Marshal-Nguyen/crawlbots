@@ -1062,7 +1062,7 @@ export function ProductsView({
     <div className="space-y-4">
       {/* Store Switcher Strip: 1-click isolation per competitor store with live SKU & pricing KPIs */}
       {(storeSummaries.length > 0 || archivedStoreIds.size > 0) && products.length > 0 && (
-        <section aria-label="Chia kho sản phẩm theo Store" className="crh-card p-3.5 space-y-2.5">
+        <section data-tour="products-stores" aria-label="Chia kho sản phẩm theo Store" className="crh-card p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800 flex-wrap">
               <StoreIcon className="w-4 h-4 text-coral-500 shrink-0" aria-hidden />
@@ -1288,7 +1288,7 @@ export function ProductsView({
       )}
 
       {/* Compact Command Header & Search Bar */}
-      <div className="crh-card p-4 space-y-3.5">
+      <div data-tour="products-filters" className="crh-card p-4 space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
           {/* Instant Search */}
           <div className="relative flex-1 min-w-0">
@@ -1912,7 +1912,7 @@ export function ProductsView({
 
                 {!isCollapsed && (
                   <div className="p-4 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    <div data-tour="products-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {visibleItems.map((item) => renderProductCard(item, { hideStoreBadge: true }))}
                     </div>
 
@@ -1958,7 +1958,7 @@ export function ProductsView({
         </div>
       ) : viewMode === 'grid' ? (
         /* Flagship Visual Gallery Grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div data-tour="products-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {pageItems.map((item) =>
             renderProductCard(item, { hideStoreBadge: effectiveSelectedStore !== 'ALL' })
           )}

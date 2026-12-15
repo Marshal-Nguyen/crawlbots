@@ -180,7 +180,7 @@ export function StoresView({
     <div className="space-y-5">
       {/* 1-Click Quick Crawl Bar */}
       {workspaceId && (
-        <div className="crh-card p-5 space-y-3">
+        <div data-tour="stores-quickcrawl" className="crh-card p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm sm:text-base font-extrabold tracking-tight text-slate-900">
@@ -206,7 +206,7 @@ export function StoresView({
       )}
 
       {/* Header Bar */}
-      <div className="crh-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div data-tour="stores-list" className="crh-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
             {showArchived ? 'Store đã lưu trữ' : <>Store &amp; Đối thủ đang theo dõi</>}{' '}

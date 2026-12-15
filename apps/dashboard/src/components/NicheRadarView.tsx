@@ -1119,7 +1119,7 @@ export function NicheRadarView({
   return (
     <div className="space-y-3">
       {/* Slim 1-Row Borderless Command Bar — keeps 6+ product rows immediately visible above the fold */}
-      <header className="space-y-2.5">
+      <header data-tour="radar-header" className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 flex-wrap min-w-0">
             <h1 className="text-lg font-bold tracking-tight text-[var(--crh-ink)]">
@@ -1857,7 +1857,7 @@ export function NicheRadarView({
                 })}
               </div>
 
-              <div className="hidden md:block overflow-x-auto">
+              <div data-tour="radar-table" className="hidden md:block overflow-x-auto">
                 <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                   <tr>
@@ -2240,7 +2240,7 @@ export function NicheRadarView({
       {activeRadarMode === 'store_catalog' && (
         <section className="crh-card overflow-hidden">
           {/* Sleek 4-Metric Inline Signal Filter Bar (fused inside card — saves ~150px above the fold) */}
-          <dl className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--crh-border)] border-b border-[var(--crh-border)]">
+          <dl data-tour="radar-kpis" className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--crh-border)] border-b border-[var(--crh-border)]">
             {[
               {
                 key: RankSignalType.WINNING,
@@ -2432,6 +2432,7 @@ export function NicheRadarView({
               )}
 
               <select
+                data-tour="radar-filters"
                 aria-label="Lọc theo phân loại tín hiệu"
                 value={selectedSignal}
                 onChange={(e) => {
@@ -2739,7 +2740,7 @@ export function NicheRadarView({
               })}
             </div>
 
-            <div className="hidden md:block overflow-x-auto">
+            <div data-tour="radar-table" className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50/90 text-slate-500 border-b border-slate-200/90">
                 <tr>
