@@ -834,8 +834,18 @@ export class CommerceResearchRepository {
         this.products.unshift(record);
         savedIds.push(record.id);
       } else {
+        const updates: Partial<Product> = {};
         if (!record.niche && item.product.niche) {
-          record = (await this.updateProduct(record.id, { niche: item.product.niche }, recordedBy)) || record;
+          updates.niche = item.product.niche;
+        }
+        if (item.product.occasions?.length) {
+          const merged = Array.from(new Set([...(record.occasions || []), ...item.product.occasions]));
+          if (merged.length !== (record.occasions?.length || 0)) {
+            updates.occasions = merged;
+          }
+        }
+        if (Object.keys(updates).length > 0) {
+          record = (await this.updateProduct(record.id, updates, recordedBy)) || record;
         }
         savedIds.push(record.id);
         snapEntries.push({

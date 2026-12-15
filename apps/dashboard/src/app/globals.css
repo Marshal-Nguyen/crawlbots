@@ -141,7 +141,7 @@
   }
 
   .crh-btn-coral-soft {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-coral-100 hover:bg-coral-200/70 active:scale-[0.985] text-coral-600 border border-coral-200/80 font-semibold disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-coral-100 hover:bg-coral-200/70 active:scale-[0.985] text-coral-700 border border-coral-200/80 font-semibold disabled:opacity-50 disabled:pointer-events-none;
     transition: background-color 150ms ease, border-color 150ms ease, transform 120ms var(--crh-ease-enter);
   }
 

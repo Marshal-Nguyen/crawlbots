@@ -20,6 +20,8 @@ import {
   type WorkspaceDataSummary,
 } from '@/components/WorkspaceManagePanel';
 import { NicheRadarView, type NicheRadarLaunchIntent, type RankSnapshotPayload } from '@/components/NicheRadarView';
+import { NicheHunterDrawer, type NicheIngestResult } from '@/components/NicheHunterDrawer';
+import { buildOccasionHuntPrefill, type NicheHunterLaunchPrefill } from '@/lib/occasion-hunt';
 import { SectionTabs } from '@/components/SectionTabs';
 import { CompetitorDashboard } from '@/components/dashboard/CompetitorDashboard';
 import { ensureCrawlHostAllowed } from '@/lib/collection-hosts';
@@ -41,6 +43,7 @@ import {
   RankedOpportunityCandidate,
   rankOpportunityCandidates,
   isAddOnListing,
+  OCCASION_LABELS,
   type OccasionId,
   ScoreCriteriaInput,
   ScoreWeightsInput,
@@ -125,6 +128,10 @@ export default function DashboardPage() {
   const [compareProductIds, setCompareProductIds] = useState<string[]>([]);
   const [experimentPrefill, setExperimentPrefill] = useState<ExperimentPrefill | null>(null);
   const [radarLaunchIntent, setRadarLaunchIntent] = useState<NicheRadarLaunchIntent | null>(null);
+  const [hunterOpen, setHunterOpen] = useState(false);
+  const [hunterInitialNiche, setHunterInitialNiche] = useState<NicheDefinition | null>(null);
+  const [hunterPrefill, setHunterPrefill] = useState<NicheHunterLaunchPrefill | null>(null);
+  const [productsRefreshNonce, setProductsRefreshNonce] = useState(0);
   const [advertiserIntelIntent, setAdvertiserIntelIntent] = useState<{
     query: string;
     country?: string;
@@ -371,6 +378,8 @@ export default function DashboardPage() {
   const hasActiveJobs = runningJobsCount > 0;
   currentProductsCountRef.current = currentProducts.length;
   const canManageCollection = user?.role === 'admin' || isWorkspaceAdmin;
+  const workspaceRole = user?.memberships?.find((m) => m.workspaceId === activeWorkspaceId)?.role;
+  const canEdit = Boolean(user && user.role !== 'viewer' && workspaceRole !== 'viewer');
   const workspaceScorecardsCount = useMemo(
     () => scorecards.filter((s) => s.workspaceId === activeWorkspaceId).length,
     [scorecards, activeWorkspaceId]
@@ -1001,6 +1010,87 @@ export default function DashboardPage() {
     setActiveTab('niche-radar');
     updateUrlParams(activeWorkspaceId, 'niche-radar', selectedProductId);
   };
+  const openNicheHunter = useCallback(
+    (opts?: { initialNiche?: NicheDefinition | null; prefill?: NicheHunterLaunchPrefill | null }) => {
+      if (!canEdit) return;
+      setHunterInitialNiche(opts?.initialNiche ?? null);
+      setHunterPrefill(opts?.prefill ?? null);
+      setHunterOpen(true);
+    },
+    [canEdit]
+  );
+  const handleHuntOccasion = useCallback(
+    (occasionId: OccasionId) => {
+      if (!canEdit) return;
+      const prefill = buildOccasionHuntPrefill(occasionId, currentWorkspace, currentNiches);
+      setHunterInitialNiche(null);
+      setHunterPrefill(prefill);
+      setHunterOpen(true);
+    },
+    [canEdit, currentWorkspace, currentNiches]
+  );
+  const handleNicheIngested = useCallback(
+    async (res: NicheIngestResult) => {
+      if (res.niche) {
+        const ingestedNiche = res.niche;
+        setCustomNiches((prev) => [ingestedNiche, ...prev.filter((n) => n.id !== ingestedNiche.id)]);
+      }
+      const changedStores = [...(res.createdStores || []), ...((res as any).updatedStores || [])];
+      if (changedStores.length) {
+        setStores((prev) => {
+          const ids = new Set(changedStores.map((s: any) => s.id));
+          return [...changedStores, ...prev.filter((s) => !ids.has(s.id))];
+        });
+      }
+      if (res.enqueuedJobs?.length) {
+        setJobs((prev) => {
+          const ids = new Set(res.enqueuedJobs.map((j: any) => j.id));
+          return [...res.enqueuedJobs, ...prev.filter((j) => !ids.has(j.id))];
+        });
+      }
+      if (Array.isArray(res.savedProducts) && res.savedProducts.length > 0) {
+        const incoming = res.savedProducts;
+        const ids = new Set(incoming.map((p) => p.id));
+        setProducts((prev) => [...incoming, ...prev.filter((p) => !ids.has(p.id))]);
+        const nextWsProducts = [
+          ...incoming.filter((p) => p.workspaceId === activeWorkspaceId),
+          ...currentProducts.filter((p) => !ids.has(p.id)),
+        ];
+        const wsScorecards = scorecards.filter((s) => s.workspaceId === activeWorkspaceId);
+        setRankedCandidates(rankOpportunityCandidates(nextWsProducts, wsScorecards).allCandidates);
+        setProductsRefreshNonce((n) => n + 1);
+      }
+      if (res.savedAdsCount > 0) {
+        const adsRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json());
+        if (adsRes.success) setAds(adsRes.data);
+      }
+      if (activeTab === 'niche-radar' && res.niche) {
+        setRadarLaunchIntent({ niche: res.niche.name, nonce: Date.now() });
+      }
+      const parts: string[] = [];
+      if ((res.savedProductsCount || 0) > 0) parts.push(`${res.savedProductsCount} SP Trend`);
+      if (changedStores.length > 0) parts.push(`${changedStores.length} Store`);
+      if (res.savedAdsCount > 0) parts.push(`${res.savedAdsCount} Ads`);
+      if (res.enqueuedJobs?.length) parts.push(`${res.enqueuedJobs.length} tiến trình crawl`);
+      const occasionName =
+        res.occasionId && res.occasionId in OCCASION_LABELS
+          ? OCCASION_LABELS[res.occasionId as OccasionId]
+          : null;
+      if (parts.length > 0 || res.niche) {
+        setMutationNotice(
+          `Đã lưu ${parts.join(', ') || (res.niche ? `ngách "${res.niche.name}"` : 'dữ liệu')}${
+            occasionName ? ` cho dịp ${occasionName}` : ''
+          }.`
+        );
+      }
+    },
+    [activeTab, activeWorkspaceId, currentProducts, scorecards]
+  );
+  useEffect(() => {
+    setHunterOpen(false);
+    setHunterInitialNiche(null);
+    setHunterPrefill(null);
+  }, [activeWorkspaceId]);
 
   if(needsLogin)return <LoginView/>;
   if(loadError)return (
@@ -1404,11 +1494,14 @@ export default function DashboardPage() {
               scorecards={currentScorecards}
               costScenarios={currentCostScenarios}
               isAdmin={user?.role === 'admin'}
+              canEdit={canEdit}
               onNavigate={goToTab}
-              onOpenNicheHunter={() => openRadarWithIntent({ openHunter: true })}
+              onOpenNicheHunter={() => openNicheHunter()}
+              onHuntOccasion={handleHuntOccasion}
               onOpenRadarFiltered={(opts) => openRadarWithIntent(opts)}
               onOpenProduct={(product) => openProductInView(product, 'products')}
               onOpenOccasion={(occasion) => {
+                setSelectedStoreFilter('ALL');
                 setProductsOccasionIntent(occasion);
                 goToTab('products');
               }}
@@ -1430,37 +1523,8 @@ export default function DashboardPage() {
               customNiches={currentNiches}
               launchIntent={radarLaunchIntent}
               onLaunchIntentConsumed={() => setRadarLaunchIntent(null)}
-              onNicheIngested={async (res) => {
-                setCustomNiches((prev) => [res.niche, ...prev.filter((n) => n.id !== res.niche.id)]);
-                const changedStores = [...(res.createdStores || []), ...((res as any).updatedStores || [])];
-                if (changedStores.length) {
-                  setStores((prev) => {
-                    const ids = new Set(changedStores.map((s: any) => s.id));
-                    return [...changedStores, ...prev.filter((s) => !ids.has(s.id))];
-                  });
-                }
-                if (res.enqueuedJobs?.length) {
-                  setJobs((prev) => {
-                    const ids = new Set(res.enqueuedJobs.map((j: any) => j.id));
-                    return [...res.enqueuedJobs, ...prev.filter((j) => !ids.has(j.id))];
-                  });
-                }
-                if (Array.isArray(res.savedProducts) && res.savedProducts.length > 0) {
-                  const incoming = res.savedProducts;
-                  const ids = new Set(incoming.map((p) => p.id));
-                  setProducts((prev) => [...incoming, ...prev.filter((p) => !ids.has(p.id))]);
-                  const nextWsProducts = [
-                    ...incoming.filter((p) => p.workspaceId === activeWorkspaceId),
-                    ...currentProducts.filter((p) => !ids.has(p.id)),
-                  ];
-                  const wsScorecards = scorecards.filter((s) => s.workspaceId === activeWorkspaceId);
-                  setRankedCandidates(rankOpportunityCandidates(nextWsProducts, wsScorecards).allCandidates);
-                }
-                if (res.savedAdsCount > 0) {
-                  const adsRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json());
-                  if (adsRes.success) setAds(adsRes.data);
-                }
-              }}
+              onOpenHunter={(niche) => openNicheHunter({ initialNiche: niche ?? null })}
+              onNicheIngested={handleNicheIngested}
               onDeleteNiche={async (nicheId) => {
                 const res = await fetch(`/api/niches/${nicheId}`, {
                   method: 'DELETE',
@@ -1585,6 +1649,9 @@ export default function DashboardPage() {
               onSearchIntentConsumed={consumeSearchIntent}
               selectedStoreId={selectedStoreFilter}
               onSelectStoreId={setSelectedStoreFilter}
+              canEdit={canEdit}
+              onHuntOccasion={handleHuntOccasion}
+              productsRefreshNonce={productsRefreshNonce}
               onUpdateProduct={async (productId, updates) => {
                 const res = await fetch(`/api/products/${productId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...updates, workspaceId: activeWorkspaceId }) }).then((r) => r.json());
                 if (!res.success) { const message = apiErrorMessage(res.error); setMutationError(message); throw new Error(message); }
@@ -1764,6 +1831,16 @@ export default function DashboardPage() {
           summary={workspaceSummary}
           onConfirmDelete={handleDeleteWorkspace}
           onNavigateToExport={() => goToTab('reports')}
+        />
+
+        <NicheHunterDrawer
+          open={hunterOpen}
+          onClose={() => setHunterOpen(false)}
+          workspaceId={activeWorkspaceId}
+          defaultMarket={currentWorkspace?.targetMarket || 'US'}
+          initialNiche={hunterInitialNiche}
+          prefill={hunterPrefill}
+          onIngested={handleNicheIngested}
         />
 
         {/* Clean Global Footer */}

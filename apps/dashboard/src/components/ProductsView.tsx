@@ -70,6 +70,9 @@ import {
   Gift,
   ArrowUp,
   ArrowDown,
+  Calendar,
+  Compass,
+  X,
 } from 'lucide-react';
 
 interface ProductsViewProps {
@@ -106,6 +109,10 @@ interface ProductsViewProps {
   /** One-shot search query requested by Global Search ("Xem tất cả"). */
   searchIntent?: string | null;
   onSearchIntentConsumed?: () => void;
+  canEdit?: boolean;
+  onHuntOccasion?: (occasion: OccasionId) => void;
+  /** Bumped after external ingest (e.g. NicheHunterDrawer) so server pagination refetches immediately. */
+  productsRefreshNonce?: number;
 }
 
 const SERVER_PAGINATION_THRESHOLD = 200;
@@ -162,6 +169,9 @@ export function ProductsView({
   onOccasionIntentConsumed,
   searchIntent,
   onSearchIntentConsumed,
+  canEdit = true,
+  onHuntOccasion,
+  productsRefreshNonce = 0,
 }: ProductsViewProps) {
   // Filtering & Exploration State
   const [search, setSearch] = useState('');
@@ -176,7 +186,7 @@ export function ProductsView({
   const [selectedState, setSelectedState] = useState('ALL');
   const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [onlyWithVariants, setOnlyWithVariants] = useState(false);
-  const [selectedOccasion, setSelectedOccasion] = useState<'ALL' | OccasionId>('ALL');
+  const [selectedOccasion, setSelectedOccasion] = useState<'ALL' | OccasionId>(() => occasionIntent ?? 'ALL');
   const [selectedRecipient, setSelectedRecipient] = useState<'ALL' | RecipientId>('ALL');
   const [onlyPersonalised, setOnlyPersonalised] = useState(false);
   const [onlyRanked, setOnlyRanked] = useState(false);
@@ -583,6 +593,8 @@ export function ProductsView({
     priceMin,
     priceMax,
     search,
+    productsRefreshNonce,
+    products.length,
   ]);
 
   // Keep server-paginated rows immediately synced when local mutations (star/edit/delete) update `products`
@@ -770,6 +782,32 @@ export function ProductsView({
     onlyShortlist ||
     priceMin !== '' ||
     priceMax !== '';
+
+  const workspaceOccasionCount = useMemo(() => {
+    if (selectedOccasion === 'ALL') return 0;
+    let count = 0;
+    for (const item of enriched) {
+      if (!effectiveShowArchived && item.product.storeId && archivedStoreIds.has(item.product.storeId)) continue;
+      if (item.facets.occasions.includes(selectedOccasion)) count++;
+    }
+    return count;
+  }, [enriched, selectedOccasion, effectiveShowArchived, archivedStoreIds]);
+
+  const resetOtherFiltersKeepOccasion = () => {
+    setSearch('');
+    setSelectedStore('ALL');
+    setSelectedGroup('ALL');
+    setSelectedMarket('ALL');
+    setSelectedState('ALL');
+    setOnlyDiscounted(false);
+    setOnlyWithVariants(false);
+    setSelectedRecipient('ALL');
+    setOnlyPersonalised(false);
+    setOnlyRanked(false);
+    setOnlyShortlist(false);
+    setPriceMin('');
+    setPriceMax('');
+  };
 
   const resetFilters = () => {
     setSearch('');
@@ -1547,6 +1585,47 @@ export function ProductsView({
         )}
       </div>
 
+      {/* Active Occasion Context Banner */}
+      {selectedOccasion !== 'ALL' && displayTotal > 0 && (
+        <div
+          role="region"
+          aria-label={`Bộ lọc dịp ${OCCASION_LABELS[selectedOccasion]}`}
+          className="rounded-2xl border border-coral-200/80 bg-coral-50/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Calendar className="w-4 h-4 text-coral-700 shrink-0" aria-hidden />
+            <span className="font-semibold text-slate-900">
+              Đang lọc theo dịp:{' '}
+              <strong className="text-coral-700">{OCCASION_LABELS[selectedOccasion]}</strong>
+            </span>
+            <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+              ({displayTotal.toLocaleString('en-US')} sản phẩm)
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {canEdit && onHuntOccasion && (
+              <button
+                type="button"
+                onClick={() => onHuntOccasion(selectedOccasion)}
+                className="crh-btn-secondary px-3 py-1.5 text-[11px]"
+              >
+                <Compass className="w-3.5 h-3.5 text-coral-600" aria-hidden />
+                Săn thêm cho dịp này
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedOccasion('ALL')}
+              aria-label="Bỏ lọc dịp"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-white/80 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden />
+              Bỏ lọc dịp
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Results Summary & Top Pagination Bar */}
       {products.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
@@ -1622,32 +1701,111 @@ export function ProductsView({
 
       {/* Empty States */}
       {products.length === 0 ? (
-        <div className="crh-card p-12 text-center space-y-3.5">
+        <div role="status" className="crh-card p-12 text-center space-y-3.5">
           <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
-            <ShoppingBag className="w-7 h-7" />
+            {selectedOccasion !== 'ALL' ? <Calendar className="w-7 h-7" /> : <ShoppingBag className="w-7 h-7" />}
           </div>
           <h3 className="text-base font-bold text-slate-900">
-            Workspace này chưa có sản phẩm nào được lưu
+            {selectedOccasion !== 'ALL'
+              ? `Chưa có sản phẩm nào cho dịp ${OCCASION_LABELS[selectedOccasion]}`
+              : 'Workspace này chưa có sản phẩm nào được lưu'}
           </h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-            Thêm store đối thủ rồi bấm <strong>Crawl sản phẩm</strong> để tự động kéo toàn bộ danh mục về đây, hoặc thêm thủ công sản phẩm đầu tiên.
+          <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+            {selectedOccasion !== 'ALL'
+              ? `Kho hiện chưa có sản phẩm nào được gắn dịp ${OCCASION_LABELS[selectedOccasion]}. Quét ngay sản phẩm trend đa sàn (Etsy, Shopify D2C, Amazon, TikTok) và đối thủ đang chạy ads cho dịp này.`
+              : 'Thêm store đối thủ rồi bấm Crawl sản phẩm để tự động kéo toàn bộ danh mục về đây, hoặc thêm thủ công sản phẩm đầu tiên.'}
           </p>
-          <button
-            type="button"
-            onClick={() => setIsAddModalOpen(true)}
-            className="crh-btn-primary px-4 py-2.5 text-xs"
-          >
-            <Plus className="w-4 h-4" /> Thêm Sản phẩm Đầu tiên
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {selectedOccasion !== 'ALL' && canEdit && onHuntOccasion ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onHuntOccasion(selectedOccasion)}
+                  className="crh-btn-primary px-4 py-2.5 text-xs"
+                >
+                  <Compass className="w-4 h-4" aria-hidden />
+                  Săn Trend cho dịp {OCCASION_LABELS[selectedOccasion]}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOccasion('ALL')}
+                  className="crh-btn-secondary px-4 py-2.5 text-xs"
+                >
+                  Bỏ lọc dịp
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(true)}
+                className="crh-btn-primary px-4 py-2.5 text-xs"
+              >
+                <Plus className="w-4 h-4" /> Thêm Sản phẩm Đầu tiên
+              </button>
+            )}
+          </div>
         </div>
       ) : displayTotal === 0 && !serverPageState.loading ? (
-        <div className="crh-card p-10 text-center space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Không có sản phẩm nào khớp bộ lọc hiện tại
-          </h3>
-          <button type="button" onClick={resetFilters} className="crh-btn-secondary px-4 py-2 text-xs">
-            Đặt lại toàn bộ bộ lọc
-          </button>
+        <div role="status" className="crh-card p-10 text-center space-y-3.5">
+          {selectedOccasion !== 'ALL' && workspaceOccasionCount === 0 ? (
+            <>
+              <div className="w-12 h-12 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
+                <Calendar className="w-6 h-6" aria-hidden />
+              </div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Chưa có sản phẩm nào cho dịp {OCCASION_LABELS[selectedOccasion]}
+              </h3>
+              <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+                Catalog hiện tại của workspace chưa có sản phẩm nào khớp dịp {OCCASION_LABELS[selectedOccasion]}. Bạn có thể quét trực tiếp sản phẩm trend &amp; đối thủ quốc tế cho dịp này ngay tại đây.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {canEdit && onHuntOccasion && (
+                  <button
+                    type="button"
+                    onClick={() => onHuntOccasion(selectedOccasion)}
+                    className="crh-btn-primary px-4 py-2 text-xs"
+                  >
+                    <Compass className="w-3.5 h-3.5" aria-hidden />
+                    Săn Trend cho dịp {OCCASION_LABELS[selectedOccasion]}
+                  </button>
+                )}
+                <button type="button" onClick={resetFilters} className="crh-btn-secondary px-4 py-2 text-xs">
+                  Xem toàn bộ kho
+                </button>
+              </div>
+            </>
+          ) : selectedOccasion !== 'ALL' && workspaceOccasionCount > 0 ? (
+            <>
+              <h3 className="text-sm font-bold text-slate-900">
+                Không có sản phẩm dịp {OCCASION_LABELS[selectedOccasion]} khớp các bộ lọc phụ
+              </h3>
+              <p className="text-xs text-slate-600 max-w-md mx-auto">
+                Kho đang có <strong className="font-mono text-slate-900">{workspaceOccasionCount.toLocaleString('en-US')}</strong> sản phẩm dịp{' '}
+                {OCCASION_LABELS[selectedOccasion]}, nhưng đang bị ẩn bởi bộ lọc khác (store, giá, từ khóa, trạng thái…).
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={resetOtherFiltersKeepOccasion}
+                  className="crh-btn-secondary px-4 py-2 text-xs"
+                >
+                  Chỉ giữ lọc dịp {OCCASION_LABELS[selectedOccasion]}
+                </button>
+                <button type="button" onClick={resetFilters} className="crh-btn-secondary px-4 py-2 text-xs">
+                  Đặt lại toàn bộ bộ lọc
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h3 className="text-sm font-bold text-slate-900">
+                Không có sản phẩm nào khớp bộ lọc hiện tại
+              </h3>
+              <button type="button" onClick={resetFilters} className="crh-btn-secondary px-4 py-2 text-xs">
+                Đặt lại toàn bộ bộ lọc
+              </button>
+            </>
+          )}
         </div>
       ) : viewMode === 'by_store' ? (
         /* Grouped by Store View: Each competitor gets its own collapsible section with KPIs */

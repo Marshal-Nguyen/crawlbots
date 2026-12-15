@@ -41,8 +41,9 @@ export function buildWeeklyDigest(input: {
   if (occasions.length) {
     lines.push('## Dịp sắp tới');
     for (const o of occasions) {
+      const countdown = o.daysLeft < 0 ? 'vừa qua' : o.daysLeft === 0 ? 'hôm nay' : `${o.daysLeft} ngày`;
       lines.push(
-        `- ${o.label} ${o.approximate ? '~' : ''}${d(o.date)} (${o.daysLeft} ngày, ${OCCASION_PHASE_LABELS[o.phase]}): ${o.total} SP đối thủ, ${o.ranked} có R/TR, ${o.shortlisted} trong shortlist`
+        `- ${o.label} ${o.approximate ? '~' : ''}${d(o.date)} (${countdown}, ${OCCASION_PHASE_LABELS[o.phase]}): ${o.total} SP đối thủ, ${o.ranked} có R/TR, ${o.shortlisted} trong shortlist`
       );
     }
     lines.push('');

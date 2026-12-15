@@ -85,9 +85,22 @@ const AMAZON_HOST_BY_COUNTRY: Record<string, string> = {
   NL: 'amazon.nl',
   SE: 'amazon.se',
   PL: 'amazon.pl',
+  BE: 'amazon.com.be',
+  AT: 'amazon.de',
+  IE: 'amazon.co.uk',
   JP: 'amazon.co.jp',
   SG: 'amazon.sg',
 };
+
+/**
+ * Keep 1–2 word phrases quoted for precision, but leave 3+ word queries unquoted so real
+ * product titles that split recipient & occasion are not dropped by exact-phrase matching.
+ */
+function formatQueryClause(keyword: string): string {
+  const clean = keyword.trim().replace(/"/g, '');
+  const words = clean.split(/\s+/).filter(Boolean);
+  return words.length <= 2 ? `"${clean}"` : clean;
+}
 
 const NON_STORE_CONTENT_HOSTS = new Set([
   'reddit.com',
@@ -616,14 +629,15 @@ async function collectEtsyTrendingProducts(params: {
 
   // Live Serper fallback: query BOTH top proven listings, recent 30-day breakout listings, AND image index
   if (params.serperApiKey) {
+    const kwClause = formatQueryClause(params.keyword);
     const [topData, freshData, imgData] = await Promise.all([
       serperSearch(params.serperApiKey, {
-        q: `site:etsy.com/listing "${params.keyword}"`,
+        q: `site:etsy.com/listing ${kwClause}`,
         gl: params.country.toLowerCase(),
         num: 8,
       }),
       serperSearch(params.serperApiKey, {
-        q: `site:etsy.com/listing "${params.keyword}"`,
+        q: `site:etsy.com/listing ${kwClause}`,
         gl: params.country.toLowerCase(),
         tbs: 'qdr:m',
         num: 6,
@@ -631,7 +645,7 @@ async function collectEtsyTrendingProducts(params: {
       serperSearch(
         params.serperApiKey,
         {
-          q: `site:etsy.com/listing "${params.keyword}"`,
+          q: `site:etsy.com/listing ${kwClause}`,
           gl: params.country.toLowerCase(),
           num: 20,
         },
@@ -881,9 +895,10 @@ async function collectDirectShopifyProducts(params: {
   });
 
   // 2. Direct D2C product pages indexed for this keyword
+  const d2cKw = formatQueryClause(params.keyword);
   if (params.serperApiKey) {
     const data = await serperSearch(params.serperApiKey, {
-      q: `"${params.keyword}" "Add to cart" inurl:products -site:etsy.com -site:amazon.com -site:reddit.com -site:pinterest.com`,
+      q: `${d2cKw} "Add to cart" inurl:products -site:etsy.com -site:amazon.com -site:reddit.com -site:pinterest.com`,
       gl: params.country.toLowerCase(),
       num: 10,
     });
@@ -899,7 +914,7 @@ async function collectDirectShopifyProducts(params: {
       });
     });
   } else if (params.tavilyApiKey) {
-    const rows = await tavilySearch(params.tavilyApiKey, `"${params.keyword}" inurl:products "Add to cart"`, 8);
+    const rows = await tavilySearch(params.tavilyApiKey, `${d2cKw} inurl:products "Add to cart"`, 8);
     rows.forEach((item, idx) => {
       registerCandidate(String(item.url || ''), {
         fallbackTitle: String(item.title || ''),
@@ -1056,16 +1071,17 @@ async function collectAmazonAndShoppingProducts(params: {
 
   const fetchAmazonViaSerperFallback = async (): Promise<DiscoveredTrendProduct[]> => {
     if (!params.serperApiKey) return [];
+    const amzKw = formatQueryClause(params.keyword);
     const [amzData, amzImgData] = await Promise.all([
       serperSearch(params.serperApiKey, {
-        q: `site:${amazonHost} "${params.keyword}" ("/dp/" OR "bought in past month" OR "Best Seller")`,
+        q: `site:${amazonHost} ${amzKw} ("/dp/" OR "bought in past month" OR "Best Seller")`,
         gl: params.country.toLowerCase(),
         num: 8,
       }),
       serperSearch(
         params.serperApiKey,
         {
-          q: `site:${amazonHost} "${params.keyword}"`,
+          q: `site:${amazonHost} ${amzKw}`,
           gl: params.country.toLowerCase(),
           num: 15,
         },
@@ -1384,16 +1400,17 @@ async function collectTikTokTrendingSignals(params: {
     });
   };
 
+  const ttKw = formatQueryClause(params.keyword);
   if (params.serperApiKey) {
     const data = await serperSearch(params.serperApiKey, {
-      q: `site:tiktok.com "${params.keyword}" ("TikTok Shop" OR "viral" OR "best gift" OR "link in bio")`,
+      q: `site:tiktok.com ${ttKw} ("TikTok Shop" OR "viral" OR "best gift" OR "link in bio")`,
       gl: params.country.toLowerCase(),
       tbs: 'qdr:m',
       num: 6,
     });
     parseTikTokResults(Array.isArray(data?.organic) ? data.organic : []);
   } else if (params.tavilyApiKey) {
-    const rows = await tavilySearch(params.tavilyApiKey, `site:tiktok.com "${params.keyword}" viral gift`, 6);
+    const rows = await tavilySearch(params.tavilyApiKey, `site:tiktok.com ${ttKw} viral gift`, 6);
     parseTikTokResults(rows.map((r) => ({ title: r.title, link: r.url, snippet: r.content })));
   }
 

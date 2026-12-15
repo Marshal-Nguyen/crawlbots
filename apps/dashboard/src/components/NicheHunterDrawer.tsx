@@ -5,8 +5,10 @@ import { NicheDefinition, Product, SUPPORTED_MARKETS, apiErrorMessage } from '@c
 import { generateNicheResearchLinks } from '@crh/connectors';
 import type { DiscoveredStoreCandidate, NicheDiscoveryResponse } from '../lib/niche-discovery';
 import type { DiscoveredTrendProduct, TrendSourcePlatform } from '../lib/trend-product-hunter';
+import type { NicheHunterLaunchPrefill } from '../lib/occasion-hunt';
 import { SlideOverDrawer } from './ui/Drawer';
 import {
+  Calendar,
   Check,
   Compass,
   ExternalLink,
@@ -27,7 +29,8 @@ import {
 } from 'lucide-react';
 
 export interface NicheIngestResult {
-  niche: NicheDefinition;
+  niche: NicheDefinition | null;
+  occasionId?: string;
   createdStores: any[];
   updatedStores?: any[];
   enqueuedJobs: any[];
@@ -43,6 +46,7 @@ interface NicheHunterDrawerProps {
   workspaceId: string;
   defaultMarket?: string;
   initialNiche?: NicheDefinition | null;
+  prefill?: NicheHunterLaunchPrefill | null;
   onIngested: (result: NicheIngestResult) => Promise<void>;
 }
 
@@ -79,6 +83,7 @@ export function NicheHunterDrawer({
   workspaceId,
   defaultMarket = 'US',
   initialNiche = null,
+  prefill = null,
   onIngested,
 }: NicheHunterDrawerProps) {
   const [nicheName, setNicheName] = useState('');
@@ -88,6 +93,7 @@ export function NicheHunterDrawer({
   const [scanTrendProducts, setScanTrendProducts] = useState(true);
   const [scanMetaAds, setScanMetaAds] = useState(true);
   const [matchMode, setMatchMode] = useState<'broad' | 'exact'>('broad');
+  const [saveAsNiche, setSaveAsNiche] = useState(true);
 
   const [scanning, setScanning] = useState(false);
   const [ingesting, setIngesting] = useState(false);
@@ -114,17 +120,24 @@ export function NicheHunterDrawer({
     setSelectedDomains([]);
     setSelectedProductIds([]);
     setPlatformTab('ALL');
-    if (initialNiche) {
+    if (prefill) {
+      setNicheName(prefill.nicheName || '');
+      setKeywordsText((prefill.keywords || []).join(', '));
+      setMarket(prefill.market || defaultMarket);
+      setSaveAsNiche(prefill.saveAsNiche !== false);
+    } else if (initialNiche) {
       setNicheName(initialNiche.name);
       setKeywordsText((initialNiche.keywords || []).join(', '));
       setMarket(initialNiche.targetMarkets?.[0] || defaultMarket);
+      setSaveAsNiche(true);
     } else {
       setNicheName('');
       setKeywordsText('');
       setMarket(defaultMarket);
+      setSaveAsNiche(true);
     }
     setSeedUrlsText('');
-  }, [open, initialNiche, defaultMarket]);
+  }, [open, initialNiche, prefill, defaultMarket]);
 
   const activeQuery = (keywordsText.split(/[,;\n]+/)[0] || nicheName || '').trim();
   const liveLinks = activeQuery.length >= 2 ? generateNicheResearchLinks(activeQuery, market) : [];
@@ -232,8 +245,9 @@ export function NicheHunterDrawer({
   }, [discovery?.trendingProducts, platformTab]);
 
   const handleSaveAndCrawl = async (onlyCreateNiche = false) => {
-    const finalName = nicheName.trim() || activeQuery;
-    if (!finalName) {
+    const effectiveSaveAsNiche = onlyCreateNiche ? true : saveAsNiche;
+    const finalName = nicheName.trim() || activeQuery || prefill?.occasionLabel || '';
+    if (effectiveSaveAsNiche && !finalName) {
       setError('Vui lòng nhập tên ngách.');
       return;
     }
@@ -305,8 +319,11 @@ export function NicheHunterDrawer({
         body: JSON.stringify({
           workspaceId,
           nicheName: finalName,
-          keywords: keywords.length ? keywords : [finalName],
+          keywords: keywords.length ? keywords : [finalName].filter(Boolean),
           market,
+          occasionId: prefill?.occasionId,
+          saveAsNiche: effectiveSaveAsNiche,
+          productNiche: prefill?.productNiche,
           stores: storesToIngest,
           products: productsToIngest,
           ads: !onlyCreateNiche && includeAds && discovery ? discovery.ads : [],
@@ -328,9 +345,23 @@ export function NicheHunterDrawer({
     }
   };
 
+  const isOccasionMode = Boolean(prefill?.occasionId);
+  const occasionLabel = prefill?.occasionLabel || prefill?.occasionId || '';
+  const hasAnySelection =
+    selectedProductIds.length > 0 ||
+    selectedDomains.length > 0 ||
+    seedUrlsText.trim().length > 0 ||
+    (includeAds && (discovery?.ads?.length || 0) > 0);
+
   const ctaLabel = (() => {
     const pCount = selectedProductIds.length;
     const sCount = selectedDomains.length;
+    if (isOccasionMode && !saveAsNiche) {
+      if (pCount > 0 && sCount > 0) return `Lưu ${pCount} SP dịp ${occasionLabel} & Crawl ${sCount} Store`;
+      if (pCount > 0) return `Lưu ${pCount} SP Trend cho dịp ${occasionLabel}`;
+      if (sCount > 0) return `Crawl ${sCount} Store cho dịp ${occasionLabel}`;
+      return `Lưu dữ liệu dịp ${occasionLabel}`;
+    }
     if (pCount > 0 && sCount > 0) return `Lưu Ngách + ${pCount} SP Trend & Crawl ${sCount} Store`;
     if (pCount > 0) return `Lưu Ngách & ${pCount} Sản phẩm Trend`;
     if (sCount > 0) return `Tạo Ngách & Crawl ${sCount} Store`;
@@ -341,13 +372,44 @@ export function NicheHunterDrawer({
     <SlideOverDrawer
       open={open}
       onClose={onClose}
-      title={initialNiche ? `Săn Trend & Đối thủ · ${initialNiche.name}` : 'Săn Sản phẩm Trend & Đối thủ theo Ngách'}
+      title={
+        isOccasionMode
+          ? `Săn Trend theo dịp · ${occasionLabel}`
+          : initialNiche
+            ? `Săn Trend & Đối thủ · ${initialNiche.name}`
+            : 'Săn Sản phẩm Trend & Đối thủ theo Ngách'
+      }
       subtitle="Quét thẳng sản phẩm lẻ đang lên xu hướng (Etsy, Shopify D2C, Amazon, Shopping, TikTok), gom cụm tốc độ nhân bản Meta Ads, từ khóa ngách con bứt tốc và crawl R/TR tự động."
       widthClass="max-w-3xl"
     >
       <div className="space-y-5 text-xs">
+        {isOccasionMode && (
+          <div className="p-3.5 rounded-2xl bg-coral-50/70 border border-coral-200/80 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Calendar className="w-4 h-4 text-coral-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-bold text-slate-900">
+                  Đang săn sản phẩm cho dịp: <span className="text-coral-700">{occasionLabel}</span> · {market}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                  Sản phẩm đã chọn sẽ được gắn trực tiếp vào dịp <strong>{occasionLabel}</strong> trong Kho Sản phẩm và thống kê Dịp sắp tới.
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800 shrink-0 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+              <input
+                type="checkbox"
+                checked={saveAsNiche}
+                onChange={(e) => setSaveAsNiche(e.target.checked)}
+                className="accent-coral-500 rounded"
+              />
+              <span>Lưu thêm thành ngách riêng trên Radar</span>
+            </label>
+          </div>
+        )}
+
         {/* Quick Multi-Industry Inspiration Chips */}
-        {!initialNiche && (
+        {!initialNiche && !isOccasionMode && (
           <div className="space-y-1.5">
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
               Gợi ý nhanh đa ngành (bấm để điền thử hoặc tự gõ ngách bất kỳ):
@@ -376,12 +438,12 @@ export function NicheHunterDrawer({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label htmlFor="hunter-niche-name" className="block font-bold text-slate-800 mb-1">
-                Tên ngách nghiên cứu *
+                {isOccasionMode && !saveAsNiche ? 'Chủ đề săn dịp (chỉ dùng để tìm kiếm)' : 'Tên ngách nghiên cứu *'}
               </label>
               <input
                 id="hunter-niche-name"
                 type="text"
-                required
+                required={!isOccasionMode || saveAsNiche}
                 value={nicheName}
                 onChange={(e) => setNicheName(e.target.value)}
                 placeholder="VD: Gift for Husband, Personalized Dog Mug, Pickleball..."
@@ -491,14 +553,16 @@ export function NicheHunterDrawer({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={ingesting || scanning || !nicheName.trim()}
-                onClick={() => void handleSaveAndCrawl(true)}
-                className="crh-btn-secondary px-3 py-2 text-xs"
-              >
-                <Plus className="w-3.5 h-3.5" /> Lưu ngách trống
-              </button>
+              {(!isOccasionMode || saveAsNiche) && (
+                <button
+                  type="button"
+                  disabled={ingesting || scanning || !nicheName.trim()}
+                  onClick={() => void handleSaveAndCrawl(true)}
+                  className="crh-btn-secondary px-3 py-2 text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Lưu ngách trống
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={scanning || ingesting}
@@ -1120,13 +1184,21 @@ export function NicheHunterDrawer({
 
             {/* Final Action Bar */}
             <div className="sticky bottom-0 bg-white pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
-              <div className="text-[11px] text-slate-500">
-                Lưu thẳng sản phẩm trend kèm <strong className="text-slate-900">Niche TR#</strong> vào Radar Ngách{' '}
-                <strong className="text-slate-900">{nicheName || activeQuery}</strong> và xếp lịch crawl store đối thủ.
+              <div className="text-[11px] text-slate-600">
+                {isOccasionMode && !saveAsNiche ? (
+                  <>
+                    Gắn sản phẩm đã chọn vào dịp <strong className="text-slate-900">{occasionLabel}</strong> (không tạo ngách mới trên Radar) và xếp lịch crawl store đối thủ.
+                  </>
+                ) : (
+                  <>
+                    Lưu thẳng sản phẩm trend kèm <strong className="text-slate-900">Niche TR#</strong> vào Radar Ngách{' '}
+                    <strong className="text-slate-900">{nicheName || activeQuery}</strong> và xếp lịch crawl store đối thủ.
+                  </>
+                )}
               </div>
               <button
                 type="button"
-                disabled={ingesting}
+                disabled={ingesting || (!saveAsNiche && !hasAnySelection)}
                 onClick={() => void handleSaveAndCrawl(false)}
                 className="crh-btn-primary px-4 py-2.5 text-xs shrink-0 shadow-crh-glow"
               >

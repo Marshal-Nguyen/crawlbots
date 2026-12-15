@@ -149,10 +149,19 @@ function facetText(product: Pick<Product, 'title' | 'category'> & { sourceTags?:
     .join(' | ');
 }
 
-export function computeProductFacets(product: Pick<Product, 'title' | 'category'> & { sourceTags?: string[] }): ProductFacets {
+export function computeProductFacets(
+  product: Pick<Product, 'title' | 'category'> & { sourceTags?: string[]; occasions?: string[] }
+): ProductFacets {
   const text = facetText(product);
+  const detectedOccasions = OCCASION_PATTERNS.filter(([, re]) => re.test(text)).map(([id]) => id);
+  const explicitOccasions = (product.occasions || []).filter(
+    (id): id is OccasionId => Object.prototype.hasOwnProperty.call(OCCASION_LABELS, id)
+  );
+  const occasions = explicitOccasions.length
+    ? Array.from(new Set<OccasionId>([...detectedOccasions, ...explicitOccasions]))
+    : detectedOccasions;
   return {
-    occasions: OCCASION_PATTERNS.filter(([, re]) => re.test(text)).map(([id]) => id),
+    occasions,
     recipients: RECIPIENT_PATTERNS.filter(([, re]) => re.test(text)).map(([id]) => id),
     personalised: PERSONALISED_PATTERN.test(text),
     productType: classifyProductGroup(product.title, product.category),

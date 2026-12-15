@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -28,6 +28,7 @@ export function SlideOverDrawer({
   widthClass = 'max-w-2xl',
 }: SlideOverDrawerProps) {
   const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -36,14 +37,24 @@ export function SlideOverDrawer({
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = 'hidden';
+    const focusTimer = window.setTimeout(() => {
+      if (panelRef.current && !panelRef.current.contains(document.activeElement)) {
+        panelRef.current.focus();
+      }
+    }, 20);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
+      window.clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
+      if (prevActive && prevActive.isConnected) {
+        prevActive.focus();
+      }
     };
   }, [open, onClose]);
 
@@ -60,7 +71,9 @@ export function SlideOverDrawer({
       }}
     >
       <div
-        className={`relative w-full ${widthClass} h-full bg-[var(--crh-surface)] shadow-2xl border-l border-[var(--crh-border)] flex flex-col crh-drawer-enter`}
+        ref={panelRef}
+        tabIndex={-1}
+        className={`relative w-full ${widthClass} h-full bg-[var(--crh-surface)] shadow-2xl border-l border-[var(--crh-border)] flex flex-col crh-drawer-enter focus:outline-none`}
       >
         <div className="shrink-0 px-6 py-4 border-b border-[var(--crh-border)] bg-[var(--crh-surface)] flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">

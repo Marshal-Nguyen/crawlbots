@@ -74,7 +74,9 @@ const plusDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY);
 type Rule = { id: OccasionId; markets: Record<string, (year: number) => Date>; approximate?: boolean };
 
 const EN = ['US', 'UK', 'CA', 'AU', 'NZ', 'IE'];
-const all = (fn: (y: number) => Date, markets = [...EN, 'DE', 'FR']) => Object.fromEntries(markets.map((m) => [m, fn]));
+const EU_COUNTRIES = ['DE', 'FR', 'IT', 'ES', 'NL', 'SE', 'PL', 'BE', 'AT'];
+const ALL_INTL = [...EN, ...EU_COUNTRIES, 'EU'];
+const all = (fn: (y: number) => Date, markets = ALL_INTL) => Object.fromEntries(markets.map((m) => [m, fn]));
 
 const RULES: Rule[] = [
   { id: 'valentine', markets: all((y) => utc(y, 2, 14)) },
@@ -83,20 +85,29 @@ const RULES: Rule[] = [
   {
     id: 'mothers_day',
     markets: {
-      ...all((y) => nthWeekday(y, 5, 0, 2), ['US', 'CA', 'AU', 'NZ', 'DE']),
+      ...all((y) => nthWeekday(y, 5, 0, 2), ['US', 'CA', 'AU', 'NZ', 'DE', 'IT', 'NL', 'BE', 'AT', 'EU']),
       UK: (y) => plusDays(easterSunday(y), -21), // Mothering Sunday: 4th Sunday of Lent
       IE: (y) => plusDays(easterSunday(y), -21),
+      ES: (y) => nthWeekday(y, 5, 0, 1), // 1st Sunday of May
+      PL: (y) => utc(y, 5, 26), // Fixed May 26
       FR: (y) => nthWeekday(y, 5, 0, -1),
+      SE: (y) => nthWeekday(y, 5, 0, -1), // Last Sunday of May
     },
   },
   { id: 'graduation', approximate: true, markets: all((y) => nthWeekday(y, 5, 0, -1), ['US', 'CA']) },
   {
     id: 'fathers_day',
     markets: {
-      ...all((y) => nthWeekday(y, 6, 0, 3), ['US', 'UK', 'CA', 'IE', 'FR']),
+      ...all((y) => nthWeekday(y, 6, 0, 3), ['US', 'UK', 'CA', 'IE', 'FR', 'NL', 'EU']),
+      ES: (y) => utc(y, 3, 19), // San José
+      IT: (y) => utc(y, 3, 19), // Festa del Papà
+      AT: (y) => nthWeekday(y, 6, 0, 2), // 2nd Sunday of June
+      BE: (y) => nthWeekday(y, 6, 0, 2), // 2nd Sunday of June
+      PL: (y) => utc(y, 6, 23), // Fixed June 23
       AU: (y) => nthWeekday(y, 9, 0, 1),
       NZ: (y) => nthWeekday(y, 9, 0, 1),
       DE: (y) => plusDays(easterSunday(y), 39), // Vatertag = Ascension Day
+      SE: (y) => nthWeekday(y, 11, 0, 2), // 2nd Sunday of November
     },
   },
   { id: 'july_4th', markets: { US: (y) => utc(y, 7, 4) } },

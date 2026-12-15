@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { isSafeExternalUrl } from '@crh/extraction';
 import { AdSchema, DataMode, JobState, NicheTrendIntelSchema, ProductSchema, ResearchWorkflowState, ShopifyDetectionStatus, StoreSchema, getMarketInfo } from '@crh/shared';
+import { OCCASION_LABELS, type OccasionId } from '@crh/analysis';
 import { withApi, currentUser, preflight } from '../../../../lib/auth';
 import { apiError } from '../../../../lib/api-error';
 import { cleanHost, deriveStoreName } from '../../../../lib/niche-discovery';
@@ -38,8 +39,16 @@ async function POSTHandler(req: Request) {
     const rawAds: DiscoveredAdCandidate[] = Array.isArray(body.ads) ? body.ads : [];
     const rawTrendProducts: DiscoveredTrendProduct[] = Array.isArray(body.products) ? body.products : [];
     const autoCrawl = body.autoCrawl !== false;
+    const saveAsNiche = body.saveAsNiche !== false;
+    const rawOccasionId = typeof body.occasionId === 'string' ? body.occasionId.trim() : '';
+    const occasionId: OccasionId | undefined =
+      rawOccasionId && Object.prototype.hasOwnProperty.call(OCCASION_LABELS, rawOccasionId)
+        ? (rawOccasionId as OccasionId)
+        : undefined;
+    const explicitProductNiche =
+      typeof body.productNiche === 'string' && body.productNiche.trim() ? body.productNiche.trim().slice(0, 120) : undefined;
 
-    if (!nicheName) return apiError('VALIDATION_ERROR', 'Tên ngách không được để trống.', 400);
+    if (!nicheName && !occasionId) return apiError('VALIDATION_ERROR', 'Tên ngách không được để trống.', 400);
     if (!(await dbRepository.getWorkspaceById(workspaceId))) {
       return apiError('WORKSPACE_NOT_FOUND', 'Workspace không tồn tại.', 404);
     }
@@ -49,19 +58,22 @@ async function POSTHandler(req: Request) {
     const isGlobalAdmin = user.role === 'admin';
     const warnings: string[] = [];
 
-    // 1. Save or update custom Niche (including optional Google Trends + AI Trend Brief intelligence)
+    // 1. Save or update custom Niche ONLY when saveAsNiche is true (occasion hunts opt out so Radar customNiches stays clean)
     const parsedTrendIntel = body.trendIntel !== undefined ? NicheTrendIntelSchema.safeParse(body.trendIntel) : null;
     if (parsedTrendIntel && !parsedTrendIntel.success) {
       warnings.push('Bỏ qua dữ liệu tóm tắt Google Trends không đúng định dạng.');
     }
-    const niche = await dbRepository.createNiche({
-      workspaceId,
-      name: nicheName,
-      description: typeof body.description === 'string' ? body.description.trim().slice(0, 400) : undefined,
-      keywords: keywords.length ? keywords : [nicheName],
-      targetMarkets: [market],
-      trendIntel: parsedTrendIntel?.success ? parsedTrendIntel.data : undefined,
-    });
+    const niche = saveAsNiche
+      ? await dbRepository.createNiche({
+          workspaceId,
+          name: nicheName || OCCASION_LABELS[occasionId!],
+          description: typeof body.description === 'string' ? body.description.trim().slice(0, 400) : undefined,
+          keywords: keywords.length ? keywords : [nicheName || OCCASION_LABELS[occasionId!]],
+          targetMarkets: [market],
+          trendIntel: parsedTrendIntel?.success ? parsedTrendIntel.data : undefined,
+        })
+      : null;
+    const assignedNicheLabel = niche?.name || explicitProductNiche;
 
     // 2. Validate, deduplicate, and SSRF-check store domains
     const dedupedStores = new Map<string, { domain: string; storeName: string; isShopify: boolean }>();
@@ -113,13 +125,13 @@ async function POSTHandler(req: Request) {
           name: s.storeName,
           domain: s.domain,
           url: `https://${s.domain}`,
-          niche: niche.name,
+          niche: assignedNicheLabel,
           currency,
           targetMarkets: [market],
           shopifyStatus: s.isShopify ? ShopifyDetectionStatus.CONFIRMED : ShopifyDetectionStatus.UNKNOWN,
           shopifyConfidence: s.isShopify ? 0.95 : 0,
           shopifyEvidence: [s.isShopify ? 'Xác nhận Shopify qua Niche Hunter' : 'Phát hiện qua Niche Hunter'],
-          tags: [market, niche.name],
+          tags: [market, ...(assignedNicheLabel ? [assignedNicheLabel] : []), ...(occasionId ? [OCCASION_LABELS[occasionId]] : [])],
           isArchived: false,
           isOwnStore: false,
         });
@@ -130,8 +142,8 @@ async function POSTHandler(req: Request) {
         record = await dbRepository.createStore(parsedStore.data);
         existingStores.push(record);
         createdStores.push(record);
-      } else if (!record.niche) {
-        const updated = await dbRepository.updateStore(record.id, { niche: niche.name });
+      } else if (!record.niche && assignedNicheLabel) {
+        const updated = await dbRepository.updateStore(record.id, { niche: assignedNicheLabel });
         if (updated) {
           record = updated;
           updatedStores.push(updated);
@@ -244,7 +256,8 @@ async function POSTHandler(req: Request) {
           [reasonText, badgeList.length ? `Tín hiệu: ${badgeList.join(', ')}` : ''].filter(Boolean).join(' · '),
           800
         ),
-        niche: niche.name,
+        niche: assignedNicheLabel,
+        occasions: occasionId ? [occasionId] : undefined,
         category: safeSliceUtf(String(tp.category || 'General'), 100),
         brand: tp.brand ? safeSliceUtf(String(tp.brand), 100) : undefined,
         url: rawUrl,
@@ -355,6 +368,7 @@ async function POSTHandler(req: Request) {
         success: true,
         data: {
           niche,
+          occasionId: occasionId || undefined,
           createdStores,
           updatedStores,
           enqueuedJobs,

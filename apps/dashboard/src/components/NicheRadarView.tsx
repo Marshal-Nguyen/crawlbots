@@ -92,6 +92,7 @@ interface NicheRadarViewProps {
   customNiches?: NicheDefinition[];
   launchIntent?: NicheRadarLaunchIntent | null;
   onLaunchIntentConsumed?: () => void;
+  onOpenHunter?: (niche?: NicheDefinition | null) => void;
   onNicheIngested?: (result: NicheIngestResult) => Promise<void>;
   onDeleteNiche?: (nicheId: string) => Promise<void>;
   onUpdateNiche?: (
@@ -363,6 +364,7 @@ export function NicheRadarView({
   customNiches = [],
   launchIntent,
   onLaunchIntentConsumed,
+  onOpenHunter,
   onNicheIngested,
   onDeleteNiche,
   onUpdateNiche,
@@ -449,8 +451,12 @@ export function NicheRadarView({
   useEffect(() => {
     if (!launchIntent) return;
     if (launchIntent.openHunter) {
-      setHunterInitialNiche(null);
-      setHunterOpen(true);
+      if (onOpenHunter) {
+        onOpenHunter(null);
+      } else {
+        setHunterInitialNiche(null);
+        setHunterOpen(true);
+      }
     }
     if (launchIntent.niche) {
       setSelectedNiche(launchIntent.niche);
@@ -486,7 +492,7 @@ export function NicheRadarView({
       setPage(1);
     }
     onLaunchIntentConsumed?.();
-  }, [launchIntent, onLaunchIntentConsumed, workspaceId, radar.entries, selectedNiche]);
+  }, [launchIntent, onLaunchIntentConsumed, onOpenHunter, workspaceId, radar.entries, selectedNiche]);
 
   // Dual-Rank Snapshot Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -529,6 +535,10 @@ export function NicheRadarView({
   const [adsModalEntry, setAdsModalEntry] = useState<NicheProductEntry | null>(null);
 
   const openHunter = (niche?: NicheDefinition | null) => {
+    if (onOpenHunter) {
+      onOpenHunter(niche || null);
+      return;
+    }
     setHunterInitialNiche(niche || null);
     setHunterOpen(true);
   };
@@ -3433,21 +3443,23 @@ export function NicheRadarView({
         })()}
       </ModalDialog>
 
-      {/* Universal Niche Hunter Slide-Over Drawer */}
-      <NicheHunterDrawer
-        open={hunterOpen}
-        onClose={() => setHunterOpen(false)}
-        workspaceId={workspaceId}
-        defaultMarket={defaultMarket}
-        initialNiche={hunterInitialNiche}
-        onIngested={async (res) => {
-          if (onNicheIngested) await onNicheIngested(res);
-          setSelectedNiche(res.niche.name);
-          setSelectedStoreId('ALL');
-          setSelectedGroup('ALL');
-          setPage(1);
-        }}
-      />
+      {/* Fallback local Niche Hunter Drawer when not lifted to parent */}
+      {!onOpenHunter && (
+        <NicheHunterDrawer
+          open={hunterOpen}
+          onClose={() => setHunterOpen(false)}
+          workspaceId={workspaceId}
+          defaultMarket={defaultMarket}
+          initialNiche={hunterInitialNiche}
+          onIngested={async (res) => {
+            if (onNicheIngested) await onNicheIngested(res);
+            if (res.niche) setSelectedNiche(res.niche.name);
+            setSelectedStoreId('ALL');
+            setSelectedGroup('ALL');
+            setPage(1);
+          }}
+        />
+      )}
     </div>
   );
 }

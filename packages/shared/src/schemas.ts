@@ -238,6 +238,8 @@ export const ProductSchema = z.object({
   sourcePublishedAt: z.string().optional(),
   /** Merchant tags as published by the store (occasion, recipient, personalisation hints). */
   sourceTags: z.array(z.string()).default([]),
+  /** Explicit occasion IDs attributed via occasion hunting (preserved across store crawls). */
+  occasions: z.array(z.string()).optional(),
   imageUrl: z.string().url().refine(value=>/^https?:\/\//i.test(value),'Chỉ hỗ trợ HTTP/HTTPS').optional(),
   additionalImages: z.array(z.string().url().refine(value=>/^https?:\/\//i.test(value),'Chỉ hỗ trợ HTTP/HTTPS')).default([]),
   market: z.string().default('US'),

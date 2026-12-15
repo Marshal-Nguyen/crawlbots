@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type {
   Ad,
   CollectionJob,
@@ -29,12 +29,14 @@ import {
   ArrowRight,
   ArrowUpRight,
   Calculator,
+  Calendar,
   ChevronDown,
   ChevronUp,
   Compass,
   Download,
   Flame,
   FlaskConical,
+  Info,
   Package,
   Plus,
   Sparkles,
@@ -55,9 +57,9 @@ const COMPANY_COLOR = '#e24d2e';
 const OCCASION_PHASE_TONE: Record<OccasionPhase, string> = {
   peak_window: 'bg-coral-100 text-coral-700',
   ads: 'bg-coral-50 text-coral-700',
-  design: 'bg-amber-50 text-amber-700',
+  design: 'bg-amber-50 text-amber-800',
   research: 'bg-cerulean-50 text-cerulean-700',
-  upcoming: 'bg-slate-100 text-slate-500',
+  upcoming: 'bg-slate-100 text-slate-700',
 };
 const COMPETITOR_COLORS = ['#4a85c5', '#159b69', '#d9941a', '#8b95a5'];
 
@@ -74,8 +76,10 @@ interface Props {
   scorecards?: ScorecardRecord[];
   costScenarios?: CostScenarioRecord[];
   isAdmin?: boolean;
+  canEdit?: boolean;
   onNavigate: (tab: string) => void;
   onOpenNicheHunter?: () => void;
+  onHuntOccasion?: (occasion: OccasionId) => void;
   onOpenRadarFiltered?: (opts: { signal?: string; niche?: string }) => void;
   onOpenProduct: (product: Product) => void;
   /** Open Products filtered to one occasion (from the "Dịp sắp tới" strip). */
@@ -265,8 +269,10 @@ export function CompetitorDashboard({
   scorecards = [],
   costScenarios = [],
   isAdmin = false,
+  canEdit = true,
   onNavigate,
   onOpenNicheHunter,
+  onHuntOccasion,
   onOpenRadarFiltered,
   onOpenProduct,
   onOpenOccasion,
@@ -280,15 +286,43 @@ export function CompetitorDashboard({
   const [tableTab, setTableTab] = useState<'signals' | 'week' | 'new' | 'changes' | 'converge' | 'niches'>('signals');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [showQuickCrawl, setShowQuickCrawl] = useState(false);
+  const [stripPref, setStripPref] = useState<'auto' | 'expanded' | 'collapsed'>('auto');
+  const [showAllOccasions, setShowAllOccasions] = useState(false);
+  const [showLeadGuide, setShowLeadGuide] = useState(false);
+
+  useEffect(() => {
+    setShowAllOccasions(false);
+    setShowLeadGuide(false);
+    if (typeof window === 'undefined' || !workspace?.id) {
+      setStripPref('auto');
+      return;
+    }
+    const saved = window.localStorage.getItem(`crh-occasion-strip:${workspace.id}`);
+    if (saved === 'expanded' || saved === 'collapsed' || saved === 'auto') {
+      setStripPref(saved);
+    } else {
+      setStripPref('auto');
+    }
+  }, [workspace?.id]);
+
+  const updateStripPref = (next: 'auto' | 'expanded' | 'collapsed') => {
+    setStripPref(next);
+    if (typeof window !== 'undefined' && workspace?.id) {
+      window.localStorage.setItem(`crh-occasion-strip:${workspace.id}`, next);
+    }
+  };
 
   const { thresholds: rankThresholds } = useRankThresholds(workspace?.id || '');
 
-  // Upcoming occasions for the workspace market, with how much of the catalog is tagged for each
+  // Upcoming occasions for the workspace market, counting active competitor products only (excluding own & archived stores)
   const occasionStrip = useMemo(() => {
     const moments = upcomingOccasions(workspace?.targetMarket || 'US', Date.now(), 5);
     const wanted = new Set(moments.map((m) => m.id));
+    const storeById = new Map(stores.map((s) => [s.id, s]));
     const tagged = new Map<OccasionId, { total: number; ranked: number; shortlisted: number }>();
     for (const p of products) {
+      const st = p.storeId ? storeById.get(p.storeId) : undefined;
+      if (st?.isOwnStore || st?.isArchived) continue;
       const occ = computeProductFacets(p).occasions.filter((o) => wanted.has(o));
       if (occ.length === 0) continue;
       const ranked =
@@ -305,7 +339,7 @@ export function CompetitorDashboard({
       }
     }
     return moments.map((m) => ({ ...m, ...(tagged.get(m.id) || { total: 0, ranked: 0, shortlisted: 0 }) }));
-  }, [products, workspace?.targetMarket]);
+  }, [products, stores, workspace?.targetMarket]);
   const nicheRadar = useMemo(
     () => buildNicheRadar(products, stores, ads, experiments, { customNiches, thresholds: rankThresholds }),
     [products, stores, ads, experiments, customNiches, rankThresholds]
@@ -572,6 +606,28 @@ export function CompetitorDashboard({
                 Nhập file CSV từ tool ngoài
               </button>
             </div>
+            {canEdit && onHuntOccasion && occasionStrip.length > 0 && (
+              <div className="pt-2 border-t border-[var(--crh-border)] flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--crh-ink-secondary)]">
+                  <Calendar className="w-3.5 h-3.5 text-coral-600" aria-hidden />
+                  Hoặc săn nhanh theo dịp ({(workspace?.targetMarket || 'US').toUpperCase()}):
+                </span>
+                {occasionStrip.slice(0, 3).map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onHuntOccasion(o.id)}
+                    className="crh-btn-secondary px-2.5 py-1.5 text-[11px]"
+                  >
+                    <Compass className="w-3 h-3 text-coral-600" aria-hidden />
+                    <span>{o.label}</span>
+                    <span className="font-mono text-[10px] text-[var(--crh-ink-secondary)]">
+                      {o.date.slice(8, 10)}/{o.date.slice(5, 7)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 
@@ -589,7 +645,7 @@ export function CompetitorDashboard({
                 Gõ tên bất kỳ ngách nào (VD: <em>pet gifts, skincare, retro game box</em>) để săn sản phẩm trend đa sàn, đối thủ &amp; Meta Ads.
               </p>
             </div>
-            <button type="button" onClick={openHunter} className="crh-btn-primary w-full py-2 text-xs">
+            <button type="button" onClick={openHunter} className="crh-btn-secondary w-full py-2 text-xs">
               Mở công cụ Săn Ngách <ArrowRight className="w-3.5 h-3.5" aria-hidden />
             </button>
           </div>
@@ -1089,50 +1145,198 @@ export function CompetitorDashboard({
             ))}
           </dl>
 
-          {/* 1b. Upcoming occasions for the workspace market — click opens Products filtered by that occasion */}
-          {occasionStrip.length > 0 && (
-            <section aria-label="Dịp sắp tới" className="crh-card p-3.5">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <h3 className="text-[12px] font-bold text-[var(--crh-ink)]">
-                  Dịp sắp tới · {(workspace?.targetMarket || 'US').toUpperCase()}
-                </h3>
-                <span
-                  className="text-[10.5px] text-[var(--crh-ink-muted)]"
-                  title={`Nghiên cứu từ ${OCCASION_LEAD_WEEKS.research} tuần trước dịp, chốt thiết kế ${OCCASION_LEAD_WEEKS.designLock} tuần, chạy ads ${OCCASION_LEAD_WEEKS.adsLive} tuần. Sản phẩm được gắn dịp theo tên, tag và danh mục của store.`}
-                >
-                  Lịch {OCCASION_LEAD_WEEKS.research}/{OCCASION_LEAD_WEEKS.designLock}/{OCCASION_LEAD_WEEKS.adsLive} tuần
-                </span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-                {occasionStrip.map((o) => (
-                  <button
-                    key={o.id}
-                    type="button"
-                    onClick={() => onOpenOccasion?.(o.id)}
-                    disabled={!onOpenOccasion}
-                    title={`Nghiên cứu từ ${o.milestones.research.slice(8, 10)}/${o.milestones.research.slice(5, 7)} · chốt thiết kế ${o.milestones.designLock.slice(8, 10)}/${o.milestones.designLock.slice(5, 7)} · ads ${o.milestones.adsLive.slice(8, 10)}/${o.milestones.adsLive.slice(5, 7)}${o.approximate ? ' · ngày ước lượng theo mùa' : ''}`}
-                    className="rounded-xl border border-[var(--crh-border)] bg-white px-3 py-2.5 text-left hover:border-coral-300 hover:bg-coral-50/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-coral-500 min-w-0"
-                  >
-                    <div className="text-[12.5px] font-bold text-[var(--crh-ink)] truncate">{o.label}</div>
-                    <span className={`mt-1 inline-block max-w-full truncate rounded-full px-1.5 py-0.5 text-[10px] font-bold ${OCCASION_PHASE_TONE[o.phase]}`}>
-                      {OCCASION_PHASE_LABELS[o.phase]}
+          {/* 1b. Upcoming occasions for the workspace market — actionable View + Hunt strip */}
+          {occasionStrip.length > 0 && (() => {
+            const marketCode = (workspace?.targetMarket || 'US').toUpperCase();
+            const totalOccasionTagged = occasionStrip.reduce((sum, o) => sum + o.total, 0);
+            const isCollapsed = stripPref === 'collapsed' || (stripPref === 'auto' && totalOccasionTagged === 0);
+            const nextOccasion = occasionStrip[0];
+            const visibleOccasions = showAllOccasions ? occasionStrip : occasionStrip.slice(0, 3);
+            const formatDays = (daysLeft: number) =>
+              daysLeft < 0 ? 'vừa qua' : daysLeft === 0 ? 'hôm nay' : `${daysLeft} ngày`;
+
+            if (isCollapsed && nextOccasion) {
+              return (
+                <section aria-label="Dịp sắp tới" className="crh-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-xs">
+                    <h2 className="font-bold text-[var(--crh-ink)] inline-flex items-center gap-1.5 shrink-0">
+                      <Calendar className="w-3.5 h-3.5 text-coral-600" aria-hidden />
+                      Dịp sắp tới · {marketCode}
+                    </h2>
+                    <span className="text-[var(--crh-ink-secondary)]">
+                      {totalOccasionTagged === 0
+                        ? `Kho hiện chưa có SP theo mùa · Gần nhất: ${nextOccasion.label} (${nextOccasion.date.slice(8, 10)}/${nextOccasion.date.slice(5, 7)}, ${formatDays(nextOccasion.daysLeft)})`
+                        : `${totalOccasionTagged.toLocaleString('en-US')} SP theo dịp · Gần nhất: ${nextOccasion.label} (${nextOccasion.total} SP)`}
                     </span>
-                    <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--crh-ink-muted)]">
-                      {o.approximate ? '~' : ''}
-                      {o.date.slice(8, 10)}/{o.date.slice(5, 7)} · {o.daysLeft < 0 ? 'vừa qua' : o.daysLeft === 0 ? 'hôm nay' : `${o.daysLeft} ngày`}
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--crh-ink)]">
-                      {o.total.toLocaleString('en-US')} SP
-                      <span className="text-[var(--crh-ink-muted)]"> · {o.ranked.toLocaleString('en-US')} R/TR</span>
-                    </div>
-                    <div className={`font-mono text-[11px] tabular-nums ${o.shortlisted > 0 ? 'text-amber-700' : 'text-[var(--crh-ink-muted)]'}`}>
-                      ★ {o.shortlisted.toLocaleString('en-US')} shortlist
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canEdit && onHuntOccasion && (
+                      <button
+                        type="button"
+                        onClick={() => onHuntOccasion(nextOccasion.id)}
+                        className="crh-btn-secondary px-2.5 py-1 text-[11px]"
+                      >
+                        <Compass className="w-3 h-3 text-coral-600" aria-hidden />
+                        Săn {nextOccasion.label}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => updateStripPref('expanded')}
+                      aria-expanded={false}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface-subtle)] transition-colors"
+                    >
+                      Mở lịch
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden />
+                    </button>
+                  </div>
+                </section>
+              );
+            }
+
+            return (
+              <section aria-label="Dịp sắp tới" className="crh-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[13px] font-bold text-[var(--crh-ink)] inline-flex items-center gap-1.5">
+                    <Calendar className="w-4 h-4 text-coral-600" aria-hidden />
+                    Dịp sắp tới · {marketCode}
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowLeadGuide((v) => !v)}
+                      aria-expanded={showLeadGuide}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface-subtle)] transition-colors"
+                    >
+                      <Info className="w-3 h-3" aria-hidden />
+                      Lịch mốc {OCCASION_LEAD_WEEKS.research}/{OCCASION_LEAD_WEEKS.designLock}/{OCCASION_LEAD_WEEKS.adsLive} tuần
+                    </button>
+                    {occasionStrip.length > 3 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllOccasions((v) => !v)}
+                        aria-expanded={showAllOccasions}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface-subtle)] transition-colors"
+                      >
+                        {showAllOccasions ? '3 dịp gần nhất' : `Xem đủ ${occasionStrip.length} dịp`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => updateStripPref('collapsed')}
+                      aria-expanded={true}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface-subtle)] transition-colors"
+                    >
+                      Thu gọn
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden />
+                    </button>
+                  </div>
+                </div>
+
+                {showLeadGuide && (
+                  <div className="rounded-xl border border-[var(--crh-border)] bg-[var(--crh-surface-tonal)] px-3 py-2 text-[11px] text-[var(--crh-ink-secondary)] leading-relaxed">
+                    Mốc chuẩn POD/Dropship quốc tế: <strong className="text-[var(--crh-ink)]">Nghiên cứu &amp; chọn mẫu</strong> trước{' '}
+                    {OCCASION_LEAD_WEEKS.research} tuần, <strong className="text-[var(--crh-ink)]">Chốt thiết kế</strong> trước{' '}
+                    {OCCASION_LEAD_WEEKS.designLock} tuần, <strong className="text-[var(--crh-ink)]">Chạy ads</strong> trước{' '}
+                    {OCCASION_LEAD_WEEKS.adsLive} tuần. Số liệu đếm sản phẩm đối thủ (không tính store lưu trữ/công ty) từ tên, tag, danh mục hoặc săn trực tiếp theo dịp.
+                  </div>
+                )}
+
+                <ul className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                  {visibleOccasions.map((o) => {
+                    const isUrgentEmpty = o.total === 0 && (o.phase === 'ads' || o.phase === 'peak_window');
+                    return (
+                      <li key={o.id} className="min-w-0">
+                        <article className="h-full rounded-xl border border-[var(--crh-border-strong)] bg-[var(--crh-surface-tonal)] p-3 flex flex-col justify-between gap-2.5 min-w-0">
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                              <h3 className="text-[13px] font-bold text-[var(--crh-ink)] leading-snug truncate" title={o.label}>
+                                {o.label}
+                              </h3>
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${OCCASION_PHASE_TONE[o.phase]}`}
+                              >
+                                {OCCASION_PHASE_LABELS[o.phase]}
+                              </span>
+                            </div>
+                            <div className="font-mono text-[11px] tabular-nums text-[var(--crh-ink-secondary)]">
+                              {o.approximate ? '~' : ''}
+                              {o.date.slice(8, 10)}/{o.date.slice(5, 7)} · {formatDays(o.daysLeft)}
+                            </div>
+                            {o.total > 0 ? (
+                              <div className="space-y-0.5 pt-0.5">
+                                <div className="font-mono text-[11.5px] tabular-nums text-[var(--crh-ink)] font-semibold">
+                                  {o.total.toLocaleString('en-US')} SP
+                                  <span className="font-normal text-[var(--crh-ink-secondary)]">
+                                    {' '}· {o.ranked.toLocaleString('en-US')} R/TR
+                                  </span>
+                                </div>
+                                <div
+                                  className={`font-mono text-[11px] tabular-nums ${
+                                    o.shortlisted > 0 ? 'text-amber-800 font-semibold' : 'text-[var(--crh-ink-secondary)]'
+                                  }`}
+                                >
+                                  ★ {o.shortlisted.toLocaleString('en-US')} shortlist
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-[var(--crh-ink-secondary)] pt-0.5">
+                                Chưa có SP đối thủ trong kho
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 pt-2 border-t border-[var(--crh-border)]">
+                            {o.total > 0 ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenOccasion?.(o.id)}
+                                  disabled={!onOpenOccasion}
+                                  className="crh-btn-secondary flex-1 py-1.5 px-2 text-[11px] justify-center min-w-0"
+                                >
+                                  Xem {o.total.toLocaleString('en-US')} SP
+                                </button>
+                                {canEdit && onHuntOccasion && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onHuntOccasion(o.id)}
+                                    aria-label={`Săn thêm sản phẩm cho dịp ${o.label}`}
+                                    className="crh-btn-secondary py-1.5 px-2.5 text-[11px] shrink-0"
+                                  >
+                                    <Compass className="w-3 h-3 text-coral-600" aria-hidden />
+                                    Săn thêm
+                                  </button>
+                                )}
+                              </>
+                            ) : canEdit && onHuntOccasion ? (
+                              <button
+                                type="button"
+                                onClick={() => onHuntOccasion(o.id)}
+                                className={`${isUrgentEmpty ? 'crh-btn-coral-soft' : 'crh-btn-secondary'} w-full py-1.5 px-2.5 text-[11px] justify-center`}
+                              >
+                                <Compass className="w-3 h-3" aria-hidden />
+                                Săn dịp này
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onOpenOccasion?.(o.id)}
+                                disabled={!onOpenOccasion}
+                                className="crh-btn-secondary w-full py-1.5 px-2.5 text-[11px] justify-center"
+                              >
+                                Mở Kho SP
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })()}
 
           {/* 2. Smooth Multi-Series Interactive Chart (Dribbble Trends card) */}
           <section className="crh-card p-5 space-y-2.5">
