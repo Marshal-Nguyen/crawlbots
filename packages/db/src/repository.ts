@@ -20,6 +20,7 @@ import {
   CreativeFormat,
   ProfitCalculatorInput,
   ReviewStatus,
+  RankScope,
   JobState,
   ProductSchema,
   AdSchema,
@@ -173,7 +174,10 @@ export interface RankSnapshotInput {
   dataMode?: ProductObservation['dataMode'];
 }
 
+const REPO_SCHEMA_REV = 'trend-hunter-2026-12-14-v2';
+
 export class CommerceResearchRepository {
+  readonly __repoRev = REPO_SCHEMA_REV;
   private users: User[] = [];
   private workspaces: Workspace[] = [];
   private niches: NicheDefinition[] = [];
@@ -542,6 +546,116 @@ export class CommerceResearchRepository {
       details: 'Tạo sản phẩm và observation ban đầu.',
     });
     return product;
+  }
+
+  /**
+   * Single-transaction batch upsert for Product-First Trend Hunter items.
+   * Deduplicates by (workspaceId, url, market, currency), links Niche TR rank snapshots
+   * with `rankScope: 'niche'` directly without N+1 DB lock amplification.
+   */
+  async upsertTrendProductsBatch(
+    workspaceId: string,
+    items: Array<{
+      product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>;
+      trendingRank: number;
+      rankSource: string;
+      notes: string;
+    }>,
+    recordedBy = 'Trend Hunter'
+  ): Promise<Product[]> {
+    if (!(await this.getWorkspaceById(workspaceId))) throw new Error('Workspace không tồn tại');
+    if (items.length === 0) return [];
+
+    const nowIso = new Date().toISOString();
+    const savedIds: string[] = [];
+    const snapEntries: Array<{ productId: string; snapshots: RankSnapshotInput[] }> = [];
+
+    for (const item of items) {
+      if (item.product.workspaceId !== workspaceId) continue;
+      if (item.product.storeId && !(await this.getStoreById(item.product.storeId, workspaceId))) continue;
+
+      let record = await this.findProductBySource(
+        workspaceId,
+        item.product.url,
+        item.product.market,
+        item.product.currency
+      );
+
+      if (!record) {
+        const productId = uuidv4();
+        const nicheObs: ProductObservation = {
+          id: uuidv4(),
+          productId,
+          workspaceId,
+          observedAt: nowIso,
+          sourceUrl: item.product.url || '',
+          collectionMethod: 'connector',
+          parserVersion: '1.0',
+          confidence: 1,
+          marketSelected: item.product.market || 'US',
+          reviewStatus: ReviewStatus.UNREVIEWED,
+          originalPrice: item.product.originalPrice ?? null,
+          salePrice: item.product.salePrice ?? null,
+          currency: item.product.currency || 'USD',
+          availability: 'unknown',
+          offerText: item.product.offerText ?? null,
+          salesRank: null,
+          trendingRank: item.trendingRank,
+          rankScope: RankScope.NICHE,
+          rankSource: item.rankSource,
+          sourceMethod: 'rank_snapshot',
+          dataMode: DataMode.OBSERVED,
+          recordedBy,
+          notes: item.notes,
+        };
+        record = {
+          ...item.product,
+          id: productId,
+          trendingRank: item.trendingRank,
+          dataMode: DataMode.OBSERVED,
+          observations: [nicheObs],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        this.products.unshift(record);
+        savedIds.push(record.id);
+      } else {
+        if (!record.niche && item.product.niche) {
+          record = (await this.updateProduct(record.id, { niche: item.product.niche }, recordedBy)) || record;
+        }
+        savedIds.push(record.id);
+        snapEntries.push({
+          productId: record.id,
+          snapshots: [
+            {
+              observedAt: nowIso,
+              trendingRank: item.trendingRank,
+              rankScope: RankScope.NICHE,
+              rankSource: item.rankSource,
+              notes: item.notes,
+              dataMode: DataMode.OBSERVED,
+            },
+          ],
+        });
+      }
+    }
+
+    if (snapEntries.length > 0) {
+      await this.recordRankSnapshotsBatch(snapEntries, workspaceId, recordedBy);
+    }
+
+    if (savedIds.length > 0) {
+      await this.logAudit({
+        workspaceId,
+        action: 'BATCH_INGEST_TREND_PRODUCTS',
+        entityType: 'product',
+        entityId: savedIds[0]!,
+        details: `Lưu lô ${savedIds.length} sản phẩm trend kèm Niche TR#.`,
+      });
+    }
+
+    const idSet = new Set(savedIds);
+    return this.products.filter((p) => p.workspaceId === workspaceId && idSet.has(p.id));
   }
 
   /** Removes a product and the analysis that only makes sense for it; ads keep their record but lose the link. */
@@ -1014,6 +1128,22 @@ export class CommerceResearchRepository {
       recordedBy: data.recordedBy || actor,
     });
     return { ad: createdAd, created: true };
+  }
+
+  async upsertObservedAdsBatch(
+    items: Array<Omit<Ad, 'id' | 'createdAt' | 'updatedAt'>>,
+    actor = 'Ad Discovery Collector'
+  ): Promise<{ ads: Ad[]; created: number; updated: number }> {
+    const ads: Ad[] = [];
+    let created = 0;
+    let updated = 0;
+    for (const item of items) {
+      const res = await this.upsertObservedAd(item, actor);
+      ads.push(res.ad);
+      if (res.created) created++;
+      else updated++;
+    }
+    return { ads, created, updated };
   }
 
   // Scorecards (Opportunity Score)
@@ -1724,11 +1854,13 @@ export class CommerceResearchRepository {
 }
 
 // Runtime never seeds research data. Fixtures must be requested explicitly by tests.
-const REPO_API_METHODS = ['updateWorkspace', 'deleteWorkspace', 'requeueIncompleteJobs', 'createJobsBatch', 'upsertObservedAd', 'deleteAd', 'deleteExperiment', 'recordRankSnapshots', 'recordRankSnapshotsBatch', 'getNiches', 'createNiche', 'updateNiche', 'deleteNiche'] as const;
+const REPO_API_METHODS = ['updateWorkspace', 'deleteWorkspace', 'requeueIncompleteJobs', 'createJobsBatch', 'upsertTrendProductsBatch', 'upsertObservedAd', 'upsertObservedAdsBatch', 'deleteAd', 'deleteExperiment', 'recordRankSnapshots', 'recordRankSnapshotsBatch', 'getNiches', 'createNiche', 'updateNiche', 'deleteNiche'] as const;
 const globalForDb = globalThis as unknown as { crhProductionRepository?: CommerceResearchRepository };
 const cachedRepo = globalForDb.crhProductionRepository;
 const isCachedRepoFresh =
-  !!cachedRepo && REPO_API_METHODS.every((m) => typeof (cachedRepo as any)[m] === 'function');
+  !!cachedRepo &&
+  (cachedRepo as any).__repoRev === REPO_SCHEMA_REV &&
+  REPO_API_METHODS.every((m) => typeof (cachedRepo as any)[m] === 'function');
 export const dbRepository = (globalForDb.crhProductionRepository = isCachedRepoFresh
   ? cachedRepo
   : process.env.DATABASE_URL

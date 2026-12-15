@@ -19,6 +19,7 @@ async function POSTHandler(req: Request) {
     const matchMode = body.matchMode === 'exact' ? 'exact' : 'broad';
     const country = String(body.country || 'US').toUpperCase();
     const scanMetaAds = body.scanMetaAds !== false;
+    const scanTrendProducts = body.scanTrendProducts !== false;
     const seedUrls: string[] = Array.isArray(body.seedUrls)
       ? body.seedUrls.map((s: unknown) => String(s).trim()).filter(Boolean)
       : typeof body.seedUrls === 'string'
@@ -42,9 +43,13 @@ async function POSTHandler(req: Request) {
       }
     }
 
-    const [serperApiKey, tavilyApiKey] = await Promise.all([
+    const [serperApiKey, tavilyApiKey, geminiApiKey, etsyApiKey, serpApiKey, apifyApiToken] = await Promise.all([
       resolveWorkspaceIntegrationKey(workspaceId, 'SERPER_API_KEY'),
       resolveWorkspaceIntegrationKey(workspaceId, 'TAVILY_API_KEY'),
+      resolveWorkspaceIntegrationKey(workspaceId, 'GEMINI_API_KEY'),
+      resolveWorkspaceIntegrationKey(workspaceId, 'ETSY_API_KEY'),
+      resolveWorkspaceIntegrationKey(workspaceId, 'SERPAPI_API_KEY'),
+      resolveWorkspaceIntegrationKey(workspaceId, 'APIFY_API_TOKEN'),
     ]);
 
     const result = await discoverNicheLandscape({
@@ -54,9 +59,14 @@ async function POSTHandler(req: Request) {
       country,
       seedUrls,
       scanMetaAds,
+      scanTrendProducts,
       metaAccessToken,
       serperApiKey,
       tavilyApiKey,
+      geminiApiKey,
+      etsyApiKey,
+      serpApiKey,
+      apifyApiToken,
     });
 
     return NextResponse.json({ success: true, data: result });

@@ -1,7 +1,15 @@
 import { lookup } from 'node:dns/promises';
 import { isPrivateOrInternalIp, isSafeExternalUrl, parseShopifyCollectionsJson, pickShopifyRankCollections } from '@crh/extraction';
 import { generateNicheResearchLinks } from '@crh/connectors';
+import { clusterAdsByVelocity, type AdVelocityCluster } from '@crh/analysis';
 import { discoverCompetitorAds, type DiscoveredAdCandidate } from './ad-library-collector';
+import {
+  discoverTrendingProductsAndSignals,
+  type BreakoutKeywordSignal,
+  type DiscoveredTrendProduct,
+  type NicheTrendBrief,
+  type TrendDiscoveryTelemetry,
+} from './trend-product-hunter';
 
 const MAX_PROBE_BYTES = 1_500_000;
 
@@ -83,7 +91,52 @@ const EXCLUDED_DOMAINS = new Set([
   'apps.apple.com',
   'itunes.apple.com',
   'target.com',
+  // Editorial magazines, wedding/lifestyle blogs & listicle publishers (never D2C competitor storefronts)
+  'theknot.com',
+  'womansday.com',
+  'thesavvysparrow.com',
+  'goodhousekeeping.com',
+  'nytimes.com',
+  'forbes.com',
+  'buzzfeed.com',
+  'cosmopolitan.com',
+  'gq.com',
+  'esquire.com',
+  'menshealth.com',
+  'oprahdaily.com',
+  'countryliving.com',
+  'townandcountrymag.com',
+  'brides.com',
+  'marthastewart.com',
+  'realsimple.com',
+  'parade.com',
+  'today.com',
+  'people.com',
+  'usatoday.com',
+  'businessinsider.com',
+  'architecturaldigest.com',
+  'glamour.com',
+  'allure.com',
+  'elle.com',
+  'vogue.com',
+  'medium.com',
+  'quora.com',
+  'substack.com',
+  'huffpost.com',
+  'cnn.com',
+  'nbcnews.com',
+  'cbsnews.com',
 ]);
+
+function isEditorialListicleUrl(rawUrl: string): boolean {
+  try {
+    const p = new URL(rawUrl).pathname.toLowerCase();
+    if (p.includes('/products/')) return false;
+    return /\/(?:content|article|articles|blog|blogs|news|story|stories|reviews|roundup|gift-ideas)\//i.test(p);
+  } catch {
+    return false;
+  }
+}
 
 export interface DiscoveredStoreCandidate {
   domain: string;
@@ -110,10 +163,17 @@ export interface NicheDiscoveryResponse {
   country: string;
   stores: DiscoveredStoreCandidate[];
   ads: DiscoveredAdCandidate[];
+  adClusters?: AdVelocityCluster[];
+  trendingProducts?: DiscoveredTrendProduct[];
+  breakoutKeywords?: BreakoutKeywordSignal[];
+  trendBrief?: NicheTrendBrief;
   researchLinks: ReturnType<typeof generateNicheResearchLinks>;
   sources: {
     metaAds: { status: 'ok' | 'blocked' | 'skipped'; count: number; message: string };
     webSearch: { status: 'ok' | 'not_configured' | 'error'; provider: string | null; count: number; message: string };
+    trendProducts?: TrendDiscoveryTelemetry['trendProducts'];
+    breakoutTrends?: TrendDiscoveryTelemetry['breakoutTrends'];
+    missingOptionalKeys?: TrendDiscoveryTelemetry['missingOptionalKeys'];
   };
 }
 
@@ -210,7 +270,12 @@ async function searchStoresViaPluggableApi(
         const data = await res.json();
         const organic: Array<{ link?: string }> = Array.isArray(data.organic) ? data.organic : [];
         const domains = Array.from(
-          new Set(organic.map((o) => (o.link ? cleanHost(o.link) : null)).filter((d): d is string => !!d))
+          new Set(
+            organic
+              .filter((o) => !o.link || !isEditorialListicleUrl(o.link))
+              .map((o) => (o.link ? cleanHost(o.link) : null))
+              .filter((d): d is string => !!d)
+          )
         );
         if (domains.length > 0 || !tavilyKey) {
           return {
@@ -260,7 +325,12 @@ async function searchStoresViaPluggableApi(
       const data = await res.json();
       const results: Array<{ url?: string }> = Array.isArray(data.results) ? data.results : [];
       const domains = Array.from(
-        new Set(results.map((r) => (r.url ? cleanHost(r.url) : null)).filter((d): d is string => !!d))
+        new Set(
+          results
+            .filter((r) => !r.url || !isEditorialListicleUrl(r.url))
+            .map((r) => (r.url ? cleanHost(r.url) : null))
+            .filter((d): d is string => !!d)
+        )
       );
       return {
         status: 'ok',
@@ -537,9 +607,14 @@ export async function discoverNicheLandscape(params: {
   country?: string;
   seedUrls?: string[];
   scanMetaAds?: boolean;
+  scanTrendProducts?: boolean;
   metaAccessToken?: string | null;
   serperApiKey?: string | null;
   tavilyApiKey?: string | null;
+  geminiApiKey?: string | null;
+  etsyApiKey?: string | null;
+  serpApiKey?: string | null;
+  apifyApiToken?: string | null;
 }): Promise<NicheDiscoveryResponse> {
   const keyword = params.keyword.trim();
   const matchMode = params.matchMode === 'exact' ? 'exact' : 'broad';
@@ -612,14 +687,32 @@ export async function discoverNicheLandscape(params: {
     if (!candidatesMap.has(host)) candidatesMap.set(host, { foundVia: 'web_search', adCount: 0 });
   }
 
-  // Always preserve all manual seedUrls plus up to 12 discovered domains
   const allEntries = [...candidatesMap.entries()];
   const manualEntries = allEntries.filter(([, meta]) => meta.foundVia === 'manual_batch');
   const autoEntries = allEntries.filter(([, meta]) => meta.foundVia !== 'manual_batch').slice(0, Math.max(0, 14 - manualEntries.length));
   const toProbe = [...manualEntries, ...autoEntries];
-  const probedRaw = await Promise.all(
-    toProbe.map(([domain, meta]) => probeCandidateStore(domain, meta.foundVia, meta.adCount))
-  );
+  const adClusters = clusterAdsByVelocity(mergedAds);
+
+  const [probedRaw, trendSignals] = await Promise.all([
+    Promise.all(toProbe.map(([domain, meta]) => probeCandidateStore(domain, meta.foundVia, meta.adCount))),
+    params.scanTrendProducts === false
+      ? Promise.resolve(null)
+      : discoverTrendingProductsAndSignals({
+          keyword,
+          country,
+          ads: mergedAds,
+          adClusters,
+          keys: {
+            serperApiKey: params.serperApiKey,
+            tavilyApiKey: params.tavilyApiKey,
+            geminiApiKey: params.geminiApiKey,
+            etsyApiKey: params.etsyApiKey,
+            serpApiKey: params.serpApiKey,
+            apifyApiToken: params.apifyApiToken,
+            metaAccessToken: params.metaAccessToken,
+          },
+        }),
+  ]);
 
   const probed = probedRaw.map((st) => {
     const rel = scoreStoreRelevance(st, allKeywords, adsByHost.get(st.domain) || []);
@@ -649,6 +742,10 @@ export async function discoverNicheLandscape(params: {
     country,
     stores: probed,
     ads: mergedAds,
+    adClusters,
+    trendingProducts: trendSignals?.trendingProducts || [],
+    breakoutKeywords: trendSignals?.breakoutKeywords || [],
+    trendBrief: trendSignals?.trendBrief,
     researchLinks,
     sources: {
       metaAds: metaPrimary
@@ -669,6 +766,13 @@ export async function discoverNicheLandscape(params: {
         count: searchResult.domains.length,
         message: searchResult.message,
       },
+      ...(trendSignals
+        ? {
+            trendProducts: trendSignals.telemetry.trendProducts,
+            breakoutTrends: trendSignals.telemetry.breakoutTrends,
+            missingOptionalKeys: trendSignals.telemetry.missingOptionalKeys,
+          }
+        : {}),
     },
   };
 }

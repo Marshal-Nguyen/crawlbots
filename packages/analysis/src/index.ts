@@ -8,3 +8,4 @@ export type ProfitScenarioResult = import('./profit-calculator').ProfitCalculati
 export type RankedOpportunityCandidate = import('./opportunity-score').RankedProductCandidate;
 export * from './product-group';
 export * from './niche-ranking';
+export * from './ad-velocity';

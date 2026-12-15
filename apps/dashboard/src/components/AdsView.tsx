@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Ad,
   Product,
@@ -21,6 +21,7 @@ import {
   generateMetaAdLibraryUrl,
   generateTikTokCreativeCenterUrl,
 } from '@crh/connectors';
+import { clusterAdsByVelocity } from '@crh/analysis';
 import { ModalDialog } from './ui/Drawer';
 import { ProductCombobox } from './ui/ProductCombobox';
 import { GoogleAdvertiserIntelPanel } from './GoogleAdvertiserIntelPanel';
@@ -86,6 +87,7 @@ export function AdsView({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [evidenceFilter, setEvidenceFilter] = useState('ALL');
   const [onlyWinning, setOnlyWinning] = useState(false);
+  const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
   // Auto-Discovery State
@@ -166,9 +168,34 @@ export function AdsView({
     return { total: ads.length, active, winning, verified, analyzed };
   }, [ads]);
 
+  const velocityClusters = useMemo(() => {
+    return clusterAdsByVelocity(ads).filter(
+      (c) => c.totalAds >= 2 || c.newAds7d >= 2 || c.provenAds14dPlus >= 1
+    );
+  }, [ads]);
+
+  const activeClusterAdIds = useMemo(() => {
+    if (!selectedClusterId) return null;
+    const found = velocityClusters.find((c) => c.clusterId === selectedClusterId);
+    return found ? new Set(found.adRefs) : null;
+  }, [selectedClusterId, velocityClusters]);
+
+  useEffect(() => {
+    setSelectedClusterId(null);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (selectedClusterId && !activeClusterAdIds) {
+      setSelectedClusterId(null);
+    }
+  }, [selectedClusterId, activeClusterAdIds]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return ads.filter((ad) => {
+      if (activeClusterAdIds && !activeClusterAdIds.has(ad.id) && !(ad.externalAdId && activeClusterAdIds.has(ad.externalAdId))) {
+        return false;
+      }
       if (platformFilter !== 'ALL' && ad.platform !== platformFilter) return false;
       if (statusFilter !== 'ALL' && ad.status !== statusFilter) return false;
       if (evidenceFilter !== 'ALL' && ad.evidenceStatus !== evidenceFilter) return false;
@@ -182,7 +209,7 @@ export function AdsView({
       }
       return true;
     });
-  }, [ads, platformFilter, statusFilter, evidenceFilter, onlyWinning, search]);
+  }, [ads, activeClusterAdIds, platformFilter, statusFilter, evidenceFilter, onlyWinning, search]);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
@@ -608,7 +635,7 @@ export function AdsView({
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
-          { label: 'Tổng mẫu Ads', value: stats.total, accent: 'text-slate-900', onClick: () => { setOnlyWinning(false); setStatusFilter('ALL'); setEvidenceFilter('ALL'); } },
+          { label: 'Tổng mẫu Ads', value: stats.total, accent: 'text-slate-900', onClick: () => { setOnlyWinning(false); setStatusFilter('ALL'); setEvidenceFilter('ALL'); setSelectedClusterId(null); } },
           { label: 'Đang chạy (Active)', value: stats.active, accent: 'text-emerald-700', onClick: () => setStatusFilter(statusFilter === ObservationStatus.OBSERVED_ACTIVE ? 'ALL' : ObservationStatus.OBSERVED_ACTIVE) },
           { label: 'Winning Ads (≥14 ngày)', value: stats.winning, accent: 'text-amber-600', onClick: () => setOnlyWinning((v) => !v), highlight: onlyWinning },
           { label: 'Đã AI Bóc tách', value: stats.analyzed, accent: 'text-teal-700' },
@@ -629,6 +656,67 @@ export function AdsView({
           </button>
         ))}
       </div>
+
+      {/* Ad Velocity & Creative Replication Clusters */}
+      {velocityClusters.length > 0 && (
+        <section className="crh-card p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+              <Flame className="w-4 h-4 text-rose-600" />
+              Cụm Quảng cáo Nhân bản &amp; Sóng Đa Shop ({velocityClusters.length} cụm nổi bật)
+            </div>
+            {selectedClusterId ? (
+              <button
+                type="button"
+                onClick={() => setSelectedClusterId(null)}
+                className="text-[11px] font-bold text-teal-700 hover:underline"
+              >
+                Bỏ lọc cụm (Xem toàn bộ {ads.length} ads)
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                Bấm vào từng cụm để lọc đúng các mẫu quảng cáo cùng sản phẩm / câu quote
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+            {velocityClusters.slice(0, 6).map((cl) => {
+              const isSelected = selectedClusterId === cl.clusterId;
+              return (
+                <button
+                  key={cl.clusterId}
+                  type="button"
+                  onClick={() => setSelectedClusterId(isSelected ? null : cl.clusterId)}
+                  className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                    isSelected
+                      ? 'border-teal-500 bg-teal-50/60 ring-2 ring-teal-500/20'
+                      : 'border-slate-200/90 bg-slate-50/60 hover:border-teal-300 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        cl.velocityTier === 'multi_store_wave'
+                          ? 'bg-rose-100 text-rose-800'
+                          : cl.velocityTier === 'scaling_hot'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {cl.velocityLabel}
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-slate-700">
+                      {cl.totalAds} ads · {cl.uniqueAdvertisers} shop
+                    </span>
+                  </div>
+                  <div className="font-bold text-slate-900 line-clamp-1">{cl.conceptTitle}</div>
+                  <div className="text-[11px] text-slate-500 line-clamp-1">{cl.reasonVi}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Filter Bar */}
       <div className="crh-card p-4 flex flex-wrap items-center gap-2.5">

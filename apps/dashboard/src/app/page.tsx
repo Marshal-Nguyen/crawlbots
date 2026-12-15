@@ -204,7 +204,13 @@ export default function DashboardPage() {
     void load();return()=>controller.abort();
   },[activeWorkspaceId]);
 
-  // Update URL whenever active state changes
+  // Update URL and reset scroll position whenever active tab/state changes
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0 });
+    }
+  }, [activeTab]);
+
   useEffect(() => {
     if (!loading && activeWorkspaceId) {
       updateUrlParams(activeWorkspaceId, activeTab, selectedProductId, selectedStoreFilter);
@@ -801,6 +807,9 @@ export default function DashboardPage() {
   const goToTab = (tab: string) => {
     setActiveTab(tab);
     updateUrlParams(activeWorkspaceId, tab, selectedProductId);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0 });
+    }
   };
   const openRadarWithIntent = (intent: Omit<NicheRadarLaunchIntent, 'nonce'>) => {
     setRadarLaunchIntent({ ...intent, nonce: Date.now() });
@@ -1145,6 +1154,17 @@ export default function DashboardPage() {
                     const ids = new Set(res.enqueuedJobs.map((j: any) => j.id));
                     return [...res.enqueuedJobs, ...prev.filter((j) => !ids.has(j.id))];
                   });
+                }
+                if (Array.isArray(res.savedProducts) && res.savedProducts.length > 0) {
+                  const incoming = res.savedProducts;
+                  const ids = new Set(incoming.map((p) => p.id));
+                  setProducts((prev) => [...incoming, ...prev.filter((p) => !ids.has(p.id))]);
+                  const nextWsProducts = [
+                    ...incoming.filter((p) => p.workspaceId === activeWorkspaceId),
+                    ...currentProducts.filter((p) => !ids.has(p.id)),
+                  ];
+                  const wsScorecards = scorecards.filter((s) => s.workspaceId === activeWorkspaceId);
+                  setRankedCandidates(rankOpportunityCandidates(nextWsProducts, wsScorecards).allCandidates);
                 }
                 if (res.savedAdsCount > 0) {
                   const adsRes = await fetch(`/api/ads?workspaceId=${encodeURIComponent(activeWorkspaceId)}`).then((r) => r.json());

@@ -313,6 +313,58 @@ export async function testIntegrationKey(
       };
     }
 
+    if (keyName === 'ETSY_API_KEY') {
+      const res = await fetch('https://openapi.etsy.com/v3/application/openapi-ping', {
+        headers: { 'x-api-key': key },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) return { ok: true, message: 'Kết nối Etsy Open API v3 thành công — sẵn sàng săn listing quà tặng & POD đang trend!' };
+      return {
+        ok: false,
+        message:
+          res.status === 401 || res.status === 403
+            ? 'Etsy API Key không hợp lệ hoặc thiếu định dạng keystring:shared_secret (HTTP 401/403).'
+            : `Etsy API trả về HTTP ${res.status}.`,
+      };
+    }
+
+    if (keyName === 'SERPAPI_API_KEY') {
+      const res = await fetch(`https://serpapi.com/account.json?api_key=${encodeURIComponent(key)}`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const acct = await res.json().catch(() => null);
+        const left = typeof acct?.total_searches_left === 'number' ? ` (còn ${acct.total_searches_left} lượt)` : '';
+        return { ok: true, message: `Kết nối SerpApi thành công${left} — sẵn sàng kéo Google Trends Breakout!` };
+      }
+      return {
+        ok: false,
+        message:
+          res.status === 401 || res.status === 403
+            ? 'SerpApi Key không hợp lệ (HTTP 401/403).'
+            : `SerpApi trả về HTTP ${res.status}.`,
+      };
+    }
+
+    if (keyName === 'APIFY_API_TOKEN') {
+      const res = await fetch('https://api.apify.com/v2/users/me', {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const me = await res.json().catch(() => null);
+        const username = me?.data?.username ? ` (@${me.data.username})` : '';
+        return { ok: true, message: `Kết nối Apify thành công${username} — sẵn sàng quét TikTok & lô lớn Meta Ads!` };
+      }
+      return {
+        ok: false,
+        message:
+          res.status === 401 || res.status === 403
+            ? 'Apify API Token không hợp lệ (HTTP 401/403).'
+            : `Apify API trả về HTTP ${res.status}.`,
+      };
+    }
+
     return { ok: true, message: 'Đã lưu key (nhà cung cấp này chưa hỗ trợ ping thử tự động).' };
   } catch (err) {
     return {

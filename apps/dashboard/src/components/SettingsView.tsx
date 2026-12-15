@@ -523,7 +523,7 @@ export function SettingsView({
           <div className="space-y-2">
             <div className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-teal-700" aria-hidden />
-              Không cần API Key? Nhập thẳng file CSV từ 6 tool Spy phổ biến
+              Không cần API Key? Nhập thẳng file CSV từ {TOOL_IMPORT_PRESETS.length} định dạng tool Spy phổ biến
             </div>
             <div className="flex flex-wrap gap-1.5">
               {TOOL_IMPORT_PRESETS.map((preset) => (

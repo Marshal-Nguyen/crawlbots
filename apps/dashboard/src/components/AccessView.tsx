@@ -147,17 +147,19 @@ export function LoginView() {
 
         <div className="relative w-full max-w-[420px] crh-view-enter">
           {/* Mobile Brand Header */}
-          <div className="lg:hidden flex items-center justify-center gap-3 mb-6">
-            <img
-              src="/images/brand-mark.png"
-              alt="Commerce Research Hub"
-              className="w-10 h-10 rounded-xl border border-teal-400/30 shadow-crh-glow object-cover"
-            />
-            <div>
-              <p className="font-mono text-xs font-bold tracking-[0.16em] text-teal-300 uppercase">
-                COMMERCE RESEARCH HUB
-              </p>
-              <p className="text-[11px] text-slate-400">Competitor Intelligence</p>
+          <div className="lg:hidden flex justify-center mb-6">
+            <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-md">
+              <img
+                src="/images/brand-mark.png"
+                alt="Commerce Research Hub"
+                className="w-10 h-10 rounded-xl border border-teal-400/30 shadow-crh-glow object-cover"
+              />
+              <div>
+                <p className="font-mono text-xs font-bold tracking-[0.16em] text-teal-300 uppercase">
+                  COMMERCE RESEARCH HUB
+                </p>
+                <p className="text-[11px] text-slate-300">Competitor Intelligence</p>
+              </div>
             </div>
           </div>
 

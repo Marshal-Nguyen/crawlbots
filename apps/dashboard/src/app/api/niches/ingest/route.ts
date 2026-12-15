@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { dbRepository } from '@crh/db';
 import { isSafeExternalUrl } from '@crh/extraction';
-import { AdSchema, JobState, ShopifyDetectionStatus, StoreSchema, getMarketInfo } from '@crh/shared';
+import { AdSchema, DataMode, JobState, ProductSchema, ResearchWorkflowState, ShopifyDetectionStatus, StoreSchema, getMarketInfo } from '@crh/shared';
 import { withApi, currentUser, preflight } from '../../../../lib/auth';
 import { apiError } from '../../../../lib/api-error';
 import { cleanHost, deriveStoreName } from '../../../../lib/niche-discovery';
 import { candidateToAdInput, type DiscoveredAdCandidate } from '../../../../lib/ad-library-collector';
+import type { DiscoveredTrendProduct } from '../../../../lib/trend-product-hunter';
 
 const STRICT_PUBLIC_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
@@ -30,6 +31,7 @@ async function POSTHandler(req: Request) {
       ? body.stores
       : [];
     const rawAds: DiscoveredAdCandidate[] = Array.isArray(body.ads) ? body.ads : [];
+    const rawTrendProducts: DiscoveredTrendProduct[] = Array.isArray(body.products) ? body.products : [];
     const autoCrawl = body.autoCrawl !== false;
 
     if (!nicheName) return apiError('VALIDATION_ERROR', 'Tên ngách không được để trống.', 400);
@@ -163,24 +165,172 @@ async function POSTHandler(req: Request) {
       warnings.push(`${skippedNotAllowed} domain chưa được quản trị viên toàn hệ thống cấp phép thu thập nên chưa tự chạy crawl.`);
     }
 
-    // 4. Save discovered Ads linked to stores where domain matches (isolated per ad so 1 bad row never breaks ingest)
+    // 4. Save selected Product-First Trending Products in a single batched DB transaction
+    let savedProducts: Awaited<ReturnType<typeof dbRepository.getProducts>> = [];
+    let failedProductsCount = 0;
+    for (const existingSt of existingStores) {
+      const bare = existingSt.domain.toLowerCase().replace(/^www\./, '');
+      if (bare && !storeIdByDomain.has(bare)) {
+        storeIdByDomain.set(bare, existingSt.id);
+      }
+    }
+
+    const sortedTrendCandidates = [...rawTrendProducts]
+      .slice(0, 40)
+      .sort((a, b) => (Number(b?.trendScore) || 0) - (Number(a?.trendScore) || 0));
+
+    const validProductBatch: Parameters<typeof dbRepository.upsertTrendProductsBatch>[1] = [];
+    for (const tp of sortedTrendCandidates) {
+      if (!tp || typeof tp !== 'object') {
+        failedProductsCount++;
+        continue;
+      }
+      const rawUrl = String(tp.url || '').trim();
+      const rawTitle = String(tp.title || '').trim();
+      if (!rawTitle || !/^https?:\/\//i.test(rawUrl) || !isSafeExternalUrl(rawUrl).safe) {
+        failedProductsCount++;
+        continue;
+      }
+
+      const reasonText = typeof tp.reasonVi === 'string' ? tp.reasonVi.trim() : String(tp.reasonVi ?? '').trim();
+      const badgeList = Array.isArray(tp.badges)
+        ? tp.badges.map((b: unknown) => String(b || '').trim()).filter(Boolean)
+        : [];
+      const prodCurrency = String(tp.currency || currency).toUpperCase();
+      const salePrice =
+        typeof tp.salePrice === 'number' && Number.isFinite(tp.salePrice) && tp.salePrice >= 0 ? tp.salePrice : null;
+      const originalPrice =
+        typeof tp.originalPrice === 'number' && Number.isFinite(tp.originalPrice) && tp.originalPrice >= 0
+          ? tp.originalPrice
+          : null;
+      const imageUrl =
+        typeof tp.imageUrl === 'string' && /^https?:\/\//i.test(tp.imageUrl) && isSafeExternalUrl(tp.imageUrl).safe
+          ? tp.imageUrl
+          : undefined;
+      const prodDomain = (() => {
+        try {
+          return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+        } catch {
+          return String(tp.domain || '').toLowerCase().replace(/^www\./, '');
+        }
+      })();
+      const linkedStoreId = prodDomain ? storeIdByDomain.get(prodDomain) : undefined;
+      const trRank = validProductBatch.length + 1;
+
+      let completeness = 35;
+      if (salePrice !== null) completeness += 20;
+      if (imageUrl) completeness += 15;
+      if (typeof tp.reviewCount === 'number' && tp.reviewCount > 0) completeness += 15;
+      if (tp.category) completeness += 10;
+
+      const parsedProd = ProductSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse({
+        workspaceId,
+        storeId: linkedStoreId,
+        storeName: String(tp.storeName || prodDomain || 'Trend Discovery').slice(0, 120),
+        title: rawTitle.slice(0, 240),
+        description: [reasonText, badgeList.length ? `Tín hiệu: ${badgeList.join(', ')}` : '']
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 800),
+        niche: niche.name,
+        category: String(tp.category || 'General').slice(0, 100),
+        brand: tp.brand ? String(tp.brand).slice(0, 100) : undefined,
+        url: rawUrl,
+        canonicalUrl: rawUrl,
+        imageUrl,
+        additionalImages: [],
+        market,
+        currency: prodCurrency,
+        originalPrice,
+        salePrice,
+        reviewCount: typeof tp.reviewCount === 'number' && tp.reviewCount >= 0 ? Math.round(tp.reviewCount) : 0,
+        reviewRating: typeof tp.rating === 'number' && tp.rating >= 0 && tp.rating <= 5 ? tp.rating : 0,
+        trendingRank: trRank,
+        salesRank: null,
+        variants: [],
+        observations: [],
+        completenessScore: Math.min(95, completeness),
+        workflowState: ResearchWorkflowState.DISCOVERED,
+        isDemo: false,
+        dataMode: DataMode.OBSERVED,
+      });
+
+      if (!parsedProd.success) {
+        failedProductsCount++;
+        continue;
+      }
+
+      const platformSlug = String(tp.sourcePlatform || 'web').replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'web';
+      validProductBatch.push({
+        product: parsedProd.data,
+        trendingRank: trRank,
+        rankSource: `trend_hunter:${platformSlug}`,
+        notes: reasonText ? `Trend Hunter TR#${trRank} (${reasonText.slice(0, 160)})` : `Trend Hunter TR#${trRank}`,
+      });
+    }
+
+    if (failedProductsCount > 0) {
+      warnings.push(`${failedProductsCount} sản phẩm trend không đủ URL hợp lệ nên đã được bỏ qua.`);
+    }
+    if (validProductBatch.length > 0) {
+      try {
+        savedProducts = await dbRepository.upsertTrendProductsBatch(
+          workspaceId,
+          validProductBatch,
+          user.name || 'Trend Hunter'
+        );
+      } catch (prodErr) {
+        console.error('[api/niches/ingest] upsertTrendProductsBatch failed:', prodErr);
+        warnings.push(
+          `Không thể lưu lô ${validProductBatch.length} sản phẩm trend vào cơ sở dữ liệu (${prodErr instanceof Error ? prodErr.message : 'DB_ERROR'}).`
+        );
+      }
+    }
+
+    // 5. Save discovered Ads in a single batched DB transaction with SSRF URL hygiene
     let savedAdsCount = 0;
     let failedAdsCount = 0;
+    const validAdsBatch: Parameters<typeof dbRepository.upsertObservedAdsBatch>[0] = [];
     for (const adCandidate of rawAds.slice(0, 20)) {
-      const adHost = adCandidate.landingUrl ? cleanHost(adCandidate.landingUrl) : null;
+      if (!adCandidate || typeof adCandidate !== 'object') {
+        failedAdsCount++;
+        continue;
+      }
+      if (!adCandidate.sourceUrl || !isSafeExternalUrl(String(adCandidate.sourceUrl)).safe) {
+        failedAdsCount++;
+        continue;
+      }
+      const safeLanding =
+        adCandidate.landingUrl && isSafeExternalUrl(String(adCandidate.landingUrl)).safe
+          ? adCandidate.landingUrl
+          : undefined;
+      const safeMedia =
+        adCandidate.creativeMediaUrl &&
+        /^https?:\/\//i.test(String(adCandidate.creativeMediaUrl)) &&
+        isSafeExternalUrl(String(adCandidate.creativeMediaUrl)).safe
+          ? adCandidate.creativeMediaUrl
+          : undefined;
+
+      const adHost = safeLanding ? cleanHost(safeLanding) : null;
       const storeId = adHost ? storeIdByDomain.get(adHost) : undefined;
-      const rawInput = candidateToAdInput(adCandidate, { workspaceId, storeId });
+      const rawInput = candidateToAdInput(
+        { ...adCandidate, landingUrl: safeLanding, creativeMediaUrl: safeMedia },
+        { workspaceId, storeId }
+      );
       const parsedAd = AdSchema.omit({ id: true, createdAt: true, updatedAt: true }).safeParse(rawInput);
       if (!parsedAd.success) {
         failedAdsCount++;
         continue;
       }
+      validAdsBatch.push(parsedAd.data);
+    }
+    if (validAdsBatch.length > 0) {
       try {
-        await dbRepository.upsertObservedAd(parsedAd.data, user.name || 'Niche Hunter');
-        savedAdsCount++;
+        const batchRes = await dbRepository.upsertObservedAdsBatch(validAdsBatch, user.name || 'Niche Hunter');
+        savedAdsCount = batchRes.ads.length;
       } catch (adErr) {
-        failedAdsCount++;
-        console.error('[api/niches/ingest] upsertObservedAd failed:', adErr);
+        failedAdsCount += validAdsBatch.length;
+        console.error('[api/niches/ingest] upsertObservedAdsBatch failed:', adErr);
       }
     }
     if (failedAdsCount > 0) {
@@ -195,6 +345,8 @@ async function POSTHandler(req: Request) {
           createdStores,
           updatedStores,
           enqueuedJobs,
+          savedProducts,
+          savedProductsCount: savedProducts.length,
           savedAdsCount,
           warnings,
         },

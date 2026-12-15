@@ -1,25 +1,41 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { NicheDefinition, SUPPORTED_MARKETS, apiErrorMessage } from '@crh/shared';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { NicheDefinition, Product, SUPPORTED_MARKETS, apiErrorMessage } from '@crh/shared';
 import { generateNicheResearchLinks } from '@crh/connectors';
 import type { DiscoveredStoreCandidate, NicheDiscoveryResponse } from '../lib/niche-discovery';
+import type { DiscoveredTrendProduct, TrendSourcePlatform } from '../lib/trend-product-hunter';
 import { SlideOverDrawer } from './ui/Drawer';
 import {
   Check,
-  CheckCircle2,
   Compass,
   ExternalLink,
+  Flame,
   Globe2,
+  KeyRound,
+  Layers,
   Loader2,
   Megaphone,
+  Package,
   Plus,
-  Radar,
   Search,
   Sparkles,
+  Star,
   Store as StoreIcon,
+  TrendingUp,
   Zap,
 } from 'lucide-react';
+
+export interface NicheIngestResult {
+  niche: NicheDefinition;
+  createdStores: any[];
+  updatedStores?: any[];
+  enqueuedJobs: any[];
+  savedProducts?: Product[];
+  savedProductsCount?: number;
+  savedAdsCount: number;
+  warnings?: string[];
+}
 
 interface NicheHunterDrawerProps {
   open: boolean;
@@ -27,22 +43,35 @@ interface NicheHunterDrawerProps {
   workspaceId: string;
   defaultMarket?: string;
   initialNiche?: NicheDefinition | null;
-  onIngested: (result: {
-    niche: NicheDefinition;
-    createdStores: any[];
-    enqueuedJobs: any[];
-    savedAdsCount: number;
-  }) => Promise<void>;
+  onIngested: (result: NicheIngestResult) => Promise<void>;
 }
 
 const EXAMPLE_NICHES = [
+  {
+    name: 'Gift for Husband (Quà tặng Chồng)',
+    keywords: 'gift for husband, personalized gift for husband, husband anniversary gift, funny husband gift',
+  },
+  { name: 'Quà tặng cá nhân hóa (POD)', keywords: 'personalized, custom mug, ornament, suncatcher, memorial' },
   { name: 'Skincare & Mỹ phẩm', keywords: 'serum, sunscreen, cleanser, skincare, retinol, lip balm' },
   { name: 'Đồ bếp & Gia dụng', keywords: 'cookware, ceramic pan, kitchen, blender, coffee' },
   { name: 'Thể thao & Pickleball', keywords: 'pickleball, paddle, yoga, pilates, gym, bottle' },
   { name: 'Phụ kiện Công nghệ & Desk', keywords: 'ergonomic, desk mat, mechanical keyboard, magsafe, charger' },
   { name: 'Thú cưng (Pet Care)', keywords: 'dog bed, cat toy, pet collar, dog harness, grooming' },
-  { name: 'Quà tặng cá nhân hóa (POD)', keywords: 'personalized, custom mug, ornament, suncatcher, memorial' },
 ];
+
+const PLATFORM_LABELS: Record<TrendSourcePlatform, { label: string; badgeClass: string }> = {
+  etsy: { label: 'Etsy', badgeClass: 'bg-orange-100 text-orange-900 border-orange-200' },
+  shopify_d2c: { label: 'Shopify / D2C', badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-200' },
+  amazon: { label: 'Amazon', badgeClass: 'bg-amber-100 text-amber-900 border-amber-200' },
+  google_shopping: { label: 'Shopping', badgeClass: 'bg-sky-100 text-sky-900 border-sky-200' },
+  tiktok: { label: 'TikTok', badgeClass: 'bg-slate-900 text-teal-300 border-slate-700' },
+};
+
+function formatProductPrice(amount: number | null, currency: string): string {
+  if (amount === null || !Number.isFinite(amount)) return 'Xem giá gốc';
+  const zeroDec = ['VND', 'JPY', 'KRW', 'IDR'].includes(currency.toUpperCase());
+  return `${zeroDec ? Math.round(amount).toLocaleString('en-US') : amount.toFixed(2)} ${currency}`;
+}
 
 export function NicheHunterDrawer({
   open,
@@ -56,6 +85,7 @@ export function NicheHunterDrawer({
   const [keywordsText, setKeywordsText] = useState('');
   const [market, setMarket] = useState(defaultMarket);
   const [seedUrlsText, setSeedUrlsText] = useState('');
+  const [scanTrendProducts, setScanTrendProducts] = useState(true);
   const [scanMetaAds, setScanMetaAds] = useState(true);
   const [matchMode, setMatchMode] = useState<'broad' | 'exact'>('broad');
 
@@ -64,13 +94,26 @@ export function NicheHunterDrawer({
   const [error, setError] = useState('');
   const [discovery, setDiscovery] = useState<NicheDiscoveryResponse | null>(null);
   const [selectedDomains, setSelectedDomains] = useState<string[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [platformTab, setPlatformTab] = useState<'ALL' | 'etsy' | 'shopify_d2c' | 'amazon_shopping' | 'tiktok'>('ALL');
   const [includeAds, setIncludeAds] = useState(true);
+  const discoveryAbortRef = useRef<AbortController | null>(null);
+  const discoverySeqRef = useRef(0);
 
   useEffect(() => {
+    discoverySeqRef.current += 1;
+    if (discoveryAbortRef.current) {
+      discoveryAbortRef.current.abort();
+      discoveryAbortRef.current = null;
+    }
+    setScanning(false);
+    setIngesting(false);
     if (!open) return;
     setError('');
     setDiscovery(null);
     setSelectedDomains([]);
+    setSelectedProductIds([]);
+    setPlatformTab('ALL');
     if (initialNiche) {
       setNicheName(initialNiche.name);
       setKeywordsText((initialNiche.keywords || []).join(', '));
@@ -86,48 +129,107 @@ export function NicheHunterDrawer({
   const activeQuery = (keywordsText.split(/[,;\n]+/)[0] || nicheName || '').trim();
   const liveLinks = activeQuery.length >= 2 ? generateNicheResearchLinks(activeQuery, market) : [];
 
-  const handleDiscover = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = activeQuery || nicheName.trim();
+  const keywordSetLower = useMemo(() => {
+    return new Set(
+      keywordsText
+        .split(/[,;\n]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    );
+  }, [keywordsText]);
+
+  const runDiscovery = async (overridePrimaryQuery?: string, overrideKeywordsText?: string) => {
+    const effectiveKeywords = overrideKeywordsText !== undefined ? overrideKeywordsText : keywordsText;
+    const query = (overridePrimaryQuery || activeQuery || nicheName).trim();
     if (!query || query.length < 2) {
       setError('Nhập tên ngách hoặc từ khóa nghiên cứu (tối thiểu 2 ký tự).');
       return;
     }
+    if (discoveryAbortRef.current) {
+      discoveryAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    discoveryAbortRef.current = controller;
+    const reqId = ++discoverySeqRef.current;
+
     setError('');
     setScanning(true);
     try {
       const response = await fetch('/api/niches/discover', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspaceId,
           keyword: query,
-          keywords: keywordsText,
+          keywords: effectiveKeywords,
           matchMode,
           country: market,
           seedUrls: seedUrlsText,
           scanMetaAds,
+          scanTrendProducts,
         }),
       });
       const res = await response.json().catch(() => null);
+      if (reqId !== discoverySeqRef.current) return;
       if (!response.ok || !res?.success) throw new Error(apiErrorMessage(res?.error) || `HTTP ${response.status}`);
       const data: NicheDiscoveryResponse = res.data;
       setDiscovery(data);
-      // Pre-select ONLY relevant stores (high/medium relevance or manually pasted URLs) so off-niche noise stays unchecked!
-      const relevant = data.stores.filter(
-        (s) => (s.isShopify || s.reachable) && s.relevanceLevel !== 'low'
-      );
-      setSelectedDomains(relevant.map((s) => s.domain));
+      setPlatformTab('ALL');
+
+      const relevantStores = data.stores.filter((s) => (s.isShopify || s.reachable) && s.relevanceLevel !== 'low');
+      setSelectedDomains(relevantStores.map((s) => s.domain));
+
+      const trendProds = data.trendingProducts || [];
+      const defaultCheckedProducts = trendProds
+        .filter((p, idx) => p.trendScore >= 58 || idx < 8)
+        .slice(0, 18)
+        .map((p) => p.id);
+      setSelectedProductIds(defaultCheckedProducts);
     } catch (err) {
+      if (controller.signal.aborted || reqId !== discoverySeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Không thể quét khám phá ngách.');
     } finally {
-      setScanning(false);
+      if (reqId === discoverySeqRef.current) {
+        setScanning(false);
+      }
     }
+  };
+
+  const handleDiscover = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runDiscovery();
   };
 
   const toggleDomain = (domain: string) => {
     setSelectedDomains((prev) => (prev.includes(domain) ? prev.filter((d) => d !== domain) : [...prev, domain]));
   };
+
+  const toggleProduct = (id: string) => {
+    setSelectedProductIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleBreakoutKeyword = (kw: string): string => {
+    const clean = kw.trim();
+    if (!clean) return keywordsText;
+    const parts = keywordsText
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const exists = parts.some((p) => p.toLowerCase() === clean.toLowerCase());
+    const next = (exists ? parts.filter((p) => p.toLowerCase() !== clean.toLowerCase()) : [...parts, clean]).join(', ');
+    setKeywordsText(next);
+    return next;
+  };
+
+  const filteredTrendProducts = useMemo(() => {
+    const all = discovery?.trendingProducts || [];
+    if (platformTab === 'ALL') return all;
+    if (platformTab === 'amazon_shopping') {
+      return all.filter((p) => p.sourcePlatform === 'amazon' || p.sourcePlatform === 'google_shopping');
+    }
+    return all.filter((p) => p.sourcePlatform === platformTab);
+  }, [discovery?.trendingProducts, platformTab]);
 
   const handleSaveAndCrawl = async (onlyCreateNiche = false) => {
     const finalName = nicheName.trim() || activeQuery;
@@ -143,8 +245,9 @@ export function NicheHunterDrawer({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      // Combine checked discovered stores + any pasted seed URLs (including URLs pasted after scanning)
       const storesByDomain = new Map<string, { domain: string; storeName?: string; isShopify?: boolean }>();
+      let productsToIngest: DiscoveredTrendProduct[] = [];
+
       if (!onlyCreateNiche) {
         if (discovery) {
           for (const s of discovery.stores) {
@@ -152,13 +255,14 @@ export function NicheHunterDrawer({
               storesByDomain.set(s.domain, { domain: s.domain, storeName: s.storeName, isShopify: s.isShopify });
             }
           }
+          const selectedProdSet = new Set(selectedProductIds);
+          productsToIngest = (discovery.trendingProducts || []).filter((p) => selectedProdSet.has(p.id));
         }
         if (seedUrlsText.trim()) {
           const scannedSet = new Set((discovery?.stores || []).map((s) => s.domain));
           for (const raw of seedUrlsText.split(/[\s,;\n]+/).map((s) => s.trim()).filter(Boolean)) {
             const cleaned = raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0]?.toLowerCase() || '';
             if (!cleaned) continue;
-            // Include if not scanned yet (user pasted after scanning or skipped scan)
             if (!discovery || !scannedSet.has(cleaned)) {
               if (!storesByDomain.has(cleaned)) storesByDomain.set(cleaned, { domain: raw });
             }
@@ -176,6 +280,7 @@ export function NicheHunterDrawer({
           keywords: keywords.length ? keywords : [finalName],
           market,
           stores: storesToIngest,
+          products: productsToIngest,
           ads: !onlyCreateNiche && includeAds && discovery ? discovery.ads : [],
         }),
       });
@@ -194,16 +299,25 @@ export function NicheHunterDrawer({
     }
   };
 
+  const ctaLabel = (() => {
+    const pCount = selectedProductIds.length;
+    const sCount = selectedDomains.length;
+    if (pCount > 0 && sCount > 0) return `Lưu Ngách + ${pCount} SP Trend & Crawl ${sCount} Store`;
+    if (pCount > 0) return `Lưu Ngách & ${pCount} Sản phẩm Trend`;
+    if (sCount > 0) return `Tạo Ngách & Crawl ${sCount} Store`;
+    return 'Lưu Ngách này';
+  })();
+
   return (
     <SlideOverDrawer
       open={open}
       onClose={onClose}
-      title={initialNiche ? `Săn thêm đối thủ · ${initialNiche.name}` : 'Khám phá & Tạo Ngách Tự do (Niche Hunter)'}
-      subtitle="Nhập bất kỳ ngách hàng nào — không giới hạn ngành. Tự quét đối thủ từ Meta Ads, Search API hoặc dán hàng loạt link Store để crawl R & TR."
-      widthClass="max-w-2xl"
+      title={initialNiche ? `Săn Trend & Đối thủ · ${initialNiche.name}` : 'Săn Sản phẩm Trend & Đối thủ theo Ngách'}
+      subtitle="Quét thẳng sản phẩm lẻ đang lên xu hướng (Etsy, Shopify D2C, Amazon, Shopping, TikTok), gom cụm tốc độ nhân bản Meta Ads, từ khóa ngách con bứt tốc và crawl R/TR tự động."
+      widthClass="max-w-3xl"
     >
       <div className="space-y-5 text-xs">
-        {/* Quick Multi-Industry Inspiration Chips (only when creating fresh) */}
+        {/* Quick Multi-Industry Inspiration Chips */}
         {!initialNiche && (
           <div className="space-y-1.5">
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -241,7 +355,7 @@ export function NicheHunterDrawer({
                 required
                 value={nicheName}
                 onChange={(e) => setNicheName(e.target.value)}
-                placeholder="VD: Kem chống nắng Hàn Quốc, Pickleball, Matcha, Đồ bếp..."
+                placeholder="VD: Gift for Husband, Personalized Dog Mug, Pickleball..."
                 className="crh-input w-full bg-white"
               />
             </div>
@@ -266,40 +380,49 @@ export function NicheHunterDrawer({
 
           <div>
             <label htmlFor="hunter-keywords" className="block font-bold text-slate-800 mb-1">
-              Từ khóa nhận diện &amp; săn đối thủ (ngăn cách bằng dấu phẩy)
+              Từ khóa săn sản phẩm trend &amp; đối thủ (ngăn cách bằng dấu phẩy)
             </label>
             <input
               id="hunter-keywords"
               type="text"
               value={keywordsText}
               onChange={(e) => setKeywordsText(e.target.value)}
-              placeholder="VD: sunscreen, spf 50, korean skincare, uv protection..."
+              placeholder="VD: gift for husband, personalized husband gift, husband anniversary gift..."
               className="crh-input w-full bg-white"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              Từ khóa đầu tiên dùng để quét Meta Ad Library &amp; tìm store; tất cả từ khóa dùng để tự động gom sản phẩm vào ngách này.
+              Từ khóa đầu tiên dùng làm hạt giống săn sản phẩm trend đa sàn, từ khóa bứt tốc &amp; Meta Ads; toàn bộ danh sách dùng để tự gom sản phẩm vào ngách.
             </p>
           </div>
 
-          <div>
-            <label htmlFor="hunter-seed-urls" className="block font-bold text-slate-800 mb-1">
-              Danh sách URL Store đối thủ đã biết (tùy chọn — mỗi dòng 1 domain)
-            </label>
-            <textarea
-              id="hunter-seed-urls"
-              rows={3}
-              value={seedUrlsText}
-              onChange={(e) => setSeedUrlsText(e.target.value)}
-              placeholder={'https://beautyofjoseon.com\nhttps://www.glossier.com\nhttps://theordinary.com'}
-              className="crh-input w-full bg-white font-mono text-[11px]"
-            />
-            <p className="mt-1 text-[11px] text-slate-500">
-              Hệ thống sẽ kiểm tra live từng domain (Shopify, Best-Sellers Rank `R`, Trending `TR`) trước khi đưa vào hàng đợi crawl.
-            </p>
-          </div>
+          <details className="group">
+            <summary className="cursor-pointer font-semibold text-slate-700 hover:text-teal-700 select-none text-[11px]">
+              + Dán thêm danh sách URL Store đối thủ đã biết (tùy chọn)
+            </summary>
+            <div className="mt-2">
+              <textarea
+                id="hunter-seed-urls"
+                rows={2}
+                value={seedUrlsText}
+                onChange={(e) => setSeedUrlsText(e.target.value)}
+                placeholder={'https://manlybands.com\nhttps://groovyguygifts.com'}
+                className="crh-input w-full bg-white font-mono text-[11px]"
+              />
+            </div>
+          </details>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3.5">
+              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-800 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={scanTrendProducts}
+                  onChange={(e) => setScanTrendProducts(e.target.checked)}
+                  className="accent-teal-600 rounded"
+                />
+                <span>Săn SP Trend đa sàn (Etsy · D2C · Amazon · TikTok)</span>
+              </label>
+
               <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 font-medium">
                 <input
                   type="checkbox"
@@ -307,7 +430,7 @@ export function NicheHunterDrawer({
                   onChange={(e) => setScanMetaAds(e.target.checked)}
                   className="accent-teal-600 rounded"
                 />
-                <span>Quét Meta Ad Library</span>
+                <span>Quét &amp; Gom cụm Meta Ads</span>
               </label>
 
               {scanMetaAds && (
@@ -345,7 +468,7 @@ export function NicheHunterDrawer({
                 onClick={() => void handleSaveAndCrawl(true)}
                 className="crh-btn-secondary px-3 py-2 text-xs"
               >
-                <Plus className="w-3.5 h-3.5" /> Lưu ngách ngay
+                <Plus className="w-3.5 h-3.5" /> Lưu ngách trống
               </button>
               <button
                 type="submit"
@@ -354,11 +477,11 @@ export function NicheHunterDrawer({
               >
                 {scanning ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang săn dữ liệu...
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang quét đa sàn...
                   </>
                 ) : (
                   <>
-                    <Search className="w-3.5 h-3.5" /> Săn Store &amp; Ads cho Ngách
+                    <Search className="w-3.5 h-3.5" /> Săn Trend, Store &amp; Ads
                   </>
                 )}
               </button>
@@ -372,14 +495,12 @@ export function NicheHunterDrawer({
           </div>
         )}
 
-        {/* Instant Multi-Platform Launchpad (always available as soon as keyword is typed) */}
+        {/* Instant Multi-Platform Launchpad */}
         {liveLinks.length > 0 && (
-          <div className="p-4 rounded-2xl bg-white border border-slate-200/90 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                <Compass className="w-4 h-4 text-teal-600" />
-                Mở nhanh 6 nguồn tìm sản phẩm &amp; đối thủ cho &ldquo;{activeQuery}&rdquo; ({market})
-              </div>
+          <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 space-y-2">
+            <div className="font-bold text-slate-900 flex items-center gap-1.5">
+              <Compass className="w-4 h-4 text-teal-600" />
+              Mở nhanh 6 nguồn gốc cho &ldquo;{activeQuery}&rdquo; ({market})
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {liveLinks.map((link) => (
@@ -389,7 +510,7 @@ export function NicheHunterDrawer({
                   target="_blank"
                   rel="noopener noreferrer"
                   title={link.description}
-                  className="flex items-center justify-between gap-1.5 px-3 py-2 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-teal-50 hover:border-teal-300 text-slate-800 hover:text-teal-900 font-semibold transition-colors"
+                  className="flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-teal-50 hover:border-teal-300 text-slate-800 hover:text-teal-900 font-semibold transition-colors"
                 >
                   <span className="truncate">{link.label}</span>
                   <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" />
@@ -403,7 +524,20 @@ export function NicheHunterDrawer({
         {discovery && (
           <div className="space-y-4">
             {/* Source Telemetry Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+              {discovery.sources.trendProducts && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                  <div className="flex items-center justify-between font-bold text-slate-800">
+                    <span className="inline-flex items-center gap-1">
+                      <Flame className="w-3.5 h-3.5 text-orange-600" /> Sản phẩm Trend
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-100 text-emerald-800">
+                      {discovery.sources.trendProducts.count} SP
+                    </span>
+                  </div>
+                  <p className="text-slate-500 leading-snug">{discovery.sources.trendProducts.message}</p>
+                </div>
+              )}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                 <div className="flex items-center justify-between font-bold text-slate-800">
                   <span className="inline-flex items-center gap-1">
@@ -424,7 +558,7 @@ export function NicheHunterDrawer({
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                 <div className="flex items-center justify-between font-bold text-slate-800">
                   <span className="inline-flex items-center gap-1">
-                    <Globe2 className="w-3.5 h-3.5 text-teal-600" /> Web Search API
+                    <Globe2 className="w-3.5 h-3.5 text-teal-600" /> Store Search API
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
@@ -440,12 +574,355 @@ export function NicheHunterDrawer({
               </div>
             </div>
 
-            {/* Candidate Stores Table */}
+            {/* 1. AI & Heuristic Trend Synthesis Brief */}
+            {discovery.trendBrief && (
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950 text-slate-100 border border-teal-500/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-teal-300 flex items-center gap-1.5 text-xs">
+                    <Sparkles className="w-4 h-4" />
+                    Bức tranh Xu hướng &amp; Góc đánh cho &ldquo;{discovery.keyword}&rdquo; ({discovery.country})
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {discovery.trendBrief.priceSweetSpot.median !== null && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-teal-200 font-mono text-[10px] font-bold">
+                        Giá Sweet-spot: {discovery.trendBrief.priceSweetSpot.min}–{discovery.trendBrief.priceSweetSpot.max}{' '}
+                        {discovery.trendBrief.priceSweetSpot.currency} (Trung vị{' '}
+                        {discovery.trendBrief.priceSweetSpot.median} {discovery.trendBrief.priceSweetSpot.currency})
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-slate-300">
+                      {discovery.trendBrief.provider === 'local_heuristic' ? 'Heuristic Engine' : `AI · ${discovery.trendBrief.provider}`}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                    <div className="font-bold text-amber-300">Phôi / Dòng sản phẩm đang nổi:</div>
+                    <ul className="space-y-1 text-slate-200 list-disc list-inside">
+                      {discovery.trendBrief.topProductFormats.map((fmt, i) => (
+                        <li key={i} className="leading-snug">{fmt}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
+                    <div className="font-bold text-sky-300">Góc thông điệp / Quote chuyển đổi cao:</div>
+                    <ul className="space-y-1 text-slate-200 list-disc list-inside">
+                      {discovery.trendBrief.winningAngles.map((ang, i) => (
+                        <li key={i} className="leading-snug">{ang}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-teal-100/90 bg-teal-500/10 border border-teal-400/20 rounded-xl px-3 py-2">
+                  <strong className="text-teal-300">Đề xuất triển khai:</strong> {discovery.trendBrief.recommendedActionVi}
+                </div>
+
+                {discovery.sources.missingOptionalKeys && discovery.sources.missingOptionalKeys.length > 0 && (
+                  <details className="text-[11px] text-slate-300 pt-0.5">
+                    <summary className="cursor-pointer inline-flex items-center gap-1.5 text-slate-400 hover:text-teal-300 font-medium select-none">
+                      <KeyRound className="w-3 h-3" />
+                      Gợi ý {discovery.sources.missingOptionalKeys.length} API key tùy chọn có thể gắn thêm sau trong Cài đặt &amp; Cắm Tool
+                    </summary>
+                    <ul className="mt-2 space-y-1 pl-4 list-disc text-slate-300/90">
+                      {discovery.sources.missingOptionalKeys.map((mk) => (
+                        <li key={mk.keyName}>
+                          <code className="text-teal-300 font-mono">{mk.keyName}</code> ({mk.label}): {mk.benefit}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            )}
+
+            {/* 2. Breakout Sub-Niches & Seasonal Angles */}
+            {discovery.breakoutKeywords && discovery.breakoutKeywords.length > 0 && (
+              <div className="p-3.5 rounded-2xl border border-slate-200/90 bg-white space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                    Từ khóa Ngách con &amp; Mùa vụ đang lên ({discovery.breakoutKeywords.length})
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    Bấm vào từ khóa để thêm vào bộ lọc ngách hoặc bấm kính lúp để quét sâu nhánh đó
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {discovery.breakoutKeywords.map((bk) => {
+                    const added = keywordSetLower.has(bk.query.toLowerCase());
+                    return (
+                      <div
+                        key={bk.query}
+                        className={`inline-flex items-center rounded-xl border text-[11px] overflow-hidden transition-colors ${
+                          added
+                            ? 'border-teal-400 bg-teal-50 text-teal-900'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-teal-300'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleBreakoutKeyword(bk.query)}
+                          title={`${bk.intentTag} · ${bk.growthLabel} (Bấm để thêm/bỏ khỏi danh sách từ khóa ngách)`}
+                          className="px-2.5 py-1 flex items-center gap-1.5 font-semibold"
+                        >
+                          {added ? <Check className="w-3 h-3 text-teal-700" /> : <Plus className="w-3 h-3 text-slate-400" />}
+                          <span>{bk.query}</span>
+                          <span className="px-1.5 py-0.2 rounded bg-white/90 border border-slate-200/80 text-[10px] font-mono text-emerald-700">
+                            {bk.growthLabel}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={scanning}
+                          onClick={() => {
+                            const nextKw = !added ? toggleBreakoutKeyword(bk.query) : keywordsText;
+                            void runDiscovery(bk.query, nextKw);
+                          }}
+                          title={`Quét ngay sản phẩm trend theo nhánh "${bk.query}"`}
+                          className="px-2 py-1 border-l border-slate-200/80 hover:bg-teal-100 text-slate-500 hover:text-teal-800"
+                        >
+                          <Search className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 3. Product-First Multi-Platform Trending Products */}
+            {discovery.trendingProducts && discovery.trendingProducts.length > 0 && (
+              <div className="rounded-2xl border border-orange-200/90 overflow-hidden bg-white">
+                <div className="px-4 py-3 bg-orange-50/70 border-b border-orange-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <Package className="w-4 h-4 text-orange-600" />
+                      Sản phẩm lẻ đang Trend đa sàn ({discovery.trendingProducts.length})
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="font-mono font-bold text-orange-800">
+                        Đã chọn lưu {selectedProductIds.length}/{discovery.trendingProducts.length} SP
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedProductIds(
+                            selectedProductIds.length === discovery.trendingProducts!.length
+                              ? []
+                              : discovery.trendingProducts!.map((p) => p.id)
+                          )
+                        }
+                        className="text-teal-700 hover:underline font-semibold"
+                      >
+                        {selectedProductIds.length === discovery.trendingProducts.length ? 'Bỏ chọn hết' : 'Chọn tất cả'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Platform Filter Pills */}
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    {[
+                      { id: 'ALL' as const, label: `Tất cả (${discovery.trendingProducts.length})` },
+                      {
+                        id: 'etsy' as const,
+                        label: `Etsy (${discovery.trendingProducts.filter((p) => p.sourcePlatform === 'etsy').length})`,
+                      },
+                      {
+                        id: 'shopify_d2c' as const,
+                        label: `Shopify / D2C (${discovery.trendingProducts.filter((p) => p.sourcePlatform === 'shopify_d2c').length})`,
+                      },
+                      {
+                        id: 'amazon_shopping' as const,
+                        label: `Amazon & Shopping (${discovery.trendingProducts.filter((p) => p.sourcePlatform === 'amazon' || p.sourcePlatform === 'google_shopping').length})`,
+                      },
+                      {
+                        id: 'tiktok' as const,
+                        label: `TikTok (${discovery.trendingProducts.filter((p) => p.sourcePlatform === 'tiktok').length})`,
+                      },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPlatformTab(tab.id)}
+                        className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                          platformTab === tab.id
+                            ? 'bg-slate-900 text-teal-300'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <ul className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {filteredTrendProducts.map((tp) => {
+                    const checked = selectedProductIds.includes(tp.id);
+                    const plat = PLATFORM_LABELS[tp.sourcePlatform];
+                    return (
+                      <li
+                        key={tp.id}
+                        onClick={() => toggleProduct(tp.id)}
+                        className={`p-3.5 flex items-start justify-between gap-3 cursor-pointer transition-colors ${
+                          checked ? 'bg-orange-50/40' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={`mt-1 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                              checked ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-slate-300'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+
+                          {tp.imageUrl && /^https?:\/\//i.test(tp.imageUrl) && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={tp.imageUrl}
+                              alt={tp.title}
+                              className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100"
+                              loading="lazy"
+                            />
+                          )}
+
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${plat.badgeClass}`}>
+                                {plat.label}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
+                                  tp.trendTier === 'hot_winning'
+                                    ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                    : tp.trendTier === 'proven_bestseller'
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                      : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {tp.trendTier === 'hot_winning'
+                                  ? `Đang Nóng 🔥 ${tp.trendScore}/100`
+                                  : tp.trendTier === 'proven_bestseller'
+                                    ? `Bestseller · ${tp.trendScore}/100`
+                                    : `Mới nổi · ${tp.trendScore}/100`}
+                              </span>
+                              <span className="font-mono text-[11px] font-extrabold text-slate-900">
+                                {formatProductPrice(tp.salePrice, tp.currency)}
+                              </span>
+                              {tp.rating !== null && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-700">
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                                  {tp.rating}
+                                  {tp.reviewCount !== null ? ` (${tp.reviewCount.toLocaleString('en-US')})` : ''}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="font-bold text-slate-900 line-clamp-1" title={tp.title}>
+                              {tp.title}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-slate-500">
+                              <span className="font-semibold text-slate-700">{tp.storeName}</span>
+                              <span>·</span>
+                              <span>{tp.reasonVi}</span>
+                              {tp.badges.map((b, bIdx) => (
+                                <span
+                                  key={bIdx}
+                                  className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold"
+                                >
+                                  {b}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <a
+                          href={tp.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-teal-50 hover:border-teal-300 text-[10px] font-semibold text-slate-700 hover:text-teal-800"
+                        >
+                          Xem SP <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {/* 4. Ad Velocity & Creative Concept Clusters */}
+            {discovery.adClusters && discovery.adClusters.length > 0 && (
+              <div className="rounded-2xl border border-indigo-200/90 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-200/80 flex items-center justify-between gap-2">
+                  <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-indigo-600" />
+                    Cụm Tốc độ Nhân bản Quảng cáo (Ad Velocity · {discovery.adClusters.length} cụm mẫu)
+                  </div>
+                  <span className="text-[10px] font-mono text-indigo-700">
+                    Đo sóng đa shop &amp; ads mới lên ≤7 ngày
+                  </span>
+                </div>
+                <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                  {discovery.adClusters.slice(0, 8).map((cl) => (
+                    <li key={cl.clusterId} className="p-3 space-y-1 hover:bg-slate-50/70">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              cl.velocityTier === 'multi_store_wave'
+                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                : cl.velocityTier === 'scaling_hot'
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                  : cl.velocityTier === 'evergreen_proven'
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {cl.velocityLabel}
+                          </span>
+                          <span className="font-bold text-slate-900 line-clamp-1">{cl.conceptTitle}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-bold">
+                            {cl.totalAds} ads / {cl.uniqueAdvertisers} shop
+                          </span>
+                          {cl.newAds7d > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 font-bold">
+                              +{cl.newAds7d} mới ≤7d
+                            </span>
+                          )}
+                          {cl.provenAds14dPlus > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold">
+                              {cl.provenAds14dPlus} bền ≥14d
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-600">{cl.reasonVi}</p>
+                      {cl.domains.length > 0 && (
+                        <div className="text-[10px] font-mono text-teal-700">
+                          Landing domain: {cl.domains.join(', ')}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* 5. Candidate Stores Table */}
             <div className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white">
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
                   <StoreIcon className="w-4 h-4 text-teal-600" />
-                  Store đối thủ đã kiểm tra ({discovery.stores.length})
+                  Store Shopify / D2C đối thủ để Crawl toàn shop ({discovery.stores.length})
                 </div>
                 {discovery.stores.length > 0 && (
                   <span className="font-mono text-[11px] text-teal-700 font-bold">
@@ -455,14 +932,14 @@ export function NicheHunterDrawer({
               </div>
 
               {discovery.stores.length === 0 ? (
-                <div className="p-6 text-center text-slate-500 space-y-2">
-                  <p className="font-semibold text-slate-700">Chưa tìm thấy domain store tự động trong lượt quét này.</p>
+                <div className="p-5 text-center text-slate-500 space-y-1.5">
+                  <p className="font-semibold text-slate-700">Chưa có thêm domain store mới trong lượt này.</p>
                   <p className="text-[11px] max-w-md mx-auto">
-                    Bạn có thể bấm vào các link tra cứu ở trên (Meta Ad Library / Google D2C / Amazon), dán domain tìm được vào ô danh sách URL phía trên, hoặc dán API key tìm kiếm trực tiếp trong mục <strong>Cài đặt &amp; Cắm Tool</strong> để tự động tìm 20–50 store trên Google.
+                    Bạn vẫn có thể lưu trực tiếp danh sách <strong>Sản phẩm lẻ đang Trend</strong> ở bảng trên vào kho nghiên cứu ngay lập tức.
                   </p>
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                <ul className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
                   {discovery.stores.map((st: DiscoveredStoreCandidate) => {
                     const checked = selectedDomains.includes(st.domain);
                     return (
@@ -530,11 +1007,6 @@ export function NicheHunterDrawer({
                                   {st.adCount} ads từ Meta
                                 </span>
                               )}
-                              {st.matchedTerms && st.matchedTerms.length > 0 && (
-                                <span className="text-[10px] font-mono text-slate-400">
-                                  Khớp: {st.matchedTerms.join(', ')}
-                                </span>
-                              )}
                             </div>
                             {st.sampleTitles.length > 0 && (
                               <p className="text-[11px] text-slate-500 truncate">
@@ -560,13 +1032,13 @@ export function NicheHunterDrawer({
                       onChange={(e) => setIncludeAds(e.target.checked)}
                       className="accent-teal-600"
                     />
-                    <span>Quảng cáo phát hiện từ Meta Ad Library ({discovery.ads.length})</span>
+                    <span>Chi tiết mẫu quảng cáo từ Meta Ad Library ({discovery.ads.length})</span>
                   </label>
                   <span className="text-[10px] font-mono text-blue-700">
                     {includeAds ? 'Sẽ lưu kèm vào mục Quảng cáo' : 'Không lưu Ads'}
                   </span>
                 </div>
-                <ul className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                <ul className="divide-y divide-slate-100 max-h-52 overflow-y-auto">
                   {discovery.ads.map((ad, idx) => {
                     let landingHost = '';
                     if (ad.landingUrl) {
@@ -577,7 +1049,10 @@ export function NicheHunterDrawer({
                       }
                     }
                     return (
-                      <li key={ad.externalAdId || `${ad.advertiserName}-${idx}`} className="p-3 flex items-start justify-between gap-3 hover:bg-slate-50/70">
+                      <li
+                        key={ad.externalAdId || `${ad.advertiserName}-${idx}`}
+                        className="p-3 flex items-start justify-between gap-3 hover:bg-slate-50/70"
+                      >
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900">{ad.advertiserName}</span>
@@ -617,7 +1092,8 @@ export function NicheHunterDrawer({
             {/* Final Action Bar */}
             <div className="sticky bottom-0 bg-white pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
               <div className="text-[11px] text-slate-500">
-                Tự cấp phép domain, gắn ngách <strong className="text-slate-900">{nicheName || activeQuery}</strong> và khởi chạy Worker crawl ngay.
+                Lưu thẳng sản phẩm trend kèm <strong className="text-slate-900">Niche TR#</strong> vào Radar Ngách{' '}
+                <strong className="text-slate-900">{nicheName || activeQuery}</strong> và xếp lịch crawl store đối thủ.
               </div>
               <button
                 type="button"
@@ -627,14 +1103,12 @@ export function NicheHunterDrawer({
               >
                 {ingesting ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang lưu &amp; Crawl...
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang lưu vào Kho &amp; Crawl...
                   </>
                 ) : (
                   <>
                     <Zap className="w-3.5 h-3.5" />
-                    {selectedDomains.length > 0
-                      ? `Tạo Ngách & Crawl ${selectedDomains.length} Store`
-                      : 'Lưu Ngách này'}
+                    {ctaLabel}
                   </>
                 )}
               </button>

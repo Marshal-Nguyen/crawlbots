@@ -11,7 +11,8 @@ export type ToolImportPresetId =
   | 'shophunter'
   | 'kalodata_fastmoss'
   | 'minea_pipiads'
-  | 'helium10_keepa';
+  | 'helium10_keepa'
+  | 'etsy_trend';
 
 export interface ToolImportPreset {
   id: ToolImportPresetId;
@@ -50,6 +51,12 @@ export const TOOL_IMPORT_PRESETS: ToolImportPreset[] = [
     name: 'Helium 10 / Keepa (Amazon BSR)',
     description: 'Ánh xạ Title, URL, Brand, Price, BSR (R), BSR 7d (R7), BSR 14d (R14), Monthly Sales, Monthly Revenue.',
     sampleColumns: 'Title, URL, Brand, Category, Price, BSR, BSR 1d, BSR 7d, BSR 14d, Monthly Sales, Monthly Revenue',
+  },
+  {
+    id: 'etsy_trend',
+    name: 'Etsy Hunt / EverBee / eRank (Etsy Gift & POD)',
+    description: 'Ánh xạ Listing Title, Listing URL, Shop Name, Price, Reviews, Rating, Monthly Sales, Trend Rank.',
+    sampleColumns: 'Title, Listing URL, Shop Name, Price, Reviews, Rating, Monthly Sales, Revenue, Trend Rank',
   },
   {
     id: 'crh_standard',
@@ -144,6 +151,54 @@ export const PLUGGABLE_PROVIDERS: PluggableProviderMeta[] = [
     docsUrl: 'https://developers.tiktok.com/products/commercial-content-api',
   },
   {
+    id: 'etsy_open_api',
+    name: 'Etsy Open API v3 (Săn Trend Quà tặng & POD sớm)',
+    category: 'discovery',
+    categoryLabel: 'Săn Sản phẩm Trend Etsy & POD',
+    envKeys: ['ETSY_API_KEY'],
+    keyMode: 'alternative',
+    keyLabels: {
+      ETSY_API_KEY: 'Etsy API Keystring (hoặc keystring:shared_secret)',
+    },
+    setupHint: 'Tùy chọn: tạo app miễn phí tại etsy.com/developers. Khi chưa gắn key, hệ thống vẫn tự quét listing Etsy đang nổi qua Google/Serper Index.',
+    testable: true,
+    description: 'Lấy trực tiếp listing Etsy đang lên xu hướng kèm lượt yêu thích (favorers), lượt xem, giá bán và ngày lên kệ mới nhất.',
+    capabilities: ['Săn mẫu POD / Gift nổ sớm trên Etsy', 'Đếm lượt thả tim (Favorers) & Views', 'Tự fallback qua Serper nếu chưa gắn key'],
+    docsUrl: 'https://developers.etsy.com/documentation/',
+  },
+  {
+    id: 'serpapi_trends',
+    name: 'SerpApi — Google Trends Breakout & Amazon Movers',
+    category: 'discovery',
+    categoryLabel: 'Từ khóa Bứt tốc & Đa sàn',
+    envKeys: ['SERPAPI_API_KEY'],
+    keyMode: 'alternative',
+    keyLabels: {
+      SERPAPI_API_KEY: 'SerpApi Key (miễn phí 100 lượt/tháng)',
+    },
+    setupHint: 'Tùy chọn: đăng ký tại serpapi.com để kéo tỷ lệ tăng trưởng % thật của Google Trends (Breakout / +500%). Chưa gắn key vẫn tự chạy Google Autocomplete.',
+    testable: true,
+    description: 'Tự động lấy danh sách từ khóa ngách con đang bứt tốc (Rising / Breakout Queries) từ Google Trends và dữ liệu sản phẩm Amazon.',
+    capabilities: ['Từ khóa Breakout (+% tăng trưởng thật)', 'Chuỗi điểm Google Trends 0–100', 'Tự fallback Google Suggest khi chưa có key'],
+    docsUrl: 'https://serpapi.com/google-trends-api',
+  },
+  {
+    id: 'apify_social_commerce',
+    name: 'Apify — TikTok Shop, Creative Center & Meta Ads Batch',
+    category: 'ads',
+    categoryLabel: 'Quét Viral TikTok & Cụm Ads lớn',
+    envKeys: ['APIFY_API_TOKEN'],
+    keyMode: 'alternative',
+    keyLabels: {
+      APIFY_API_TOKEN: 'Apify API Token (gói free $5/tháng)',
+    },
+    setupHint: 'Tùy chọn nâng cao: gắn token từ console.apify.com để quét sâu TikTok Viral/Shop và lô lớn Meta Ads không lo giới hạn trình duyệt local.',
+    testable: true,
+    description: 'Mở rộng khả năng thu thập sản phẩm đang viral trên TikTok và gom cụm tốc độ nhân bản quảng cáo ở quy mô lớn.',
+    capabilities: ['Săn video & sản phẩm viral TikTok', 'Quét lô lớn Meta Ad Library', 'Tự fallback Serper + Playwright khi chưa có key'],
+    docsUrl: 'https://console.apify.com/settings/integrations',
+  },
+  {
     id: 'shophunter_kalodata',
     name: 'ShopHunter / Kalodata / FastMoss / Keepa',
     category: 'rank_sales',
@@ -156,7 +211,7 @@ export const PLUGGABLE_PROVIDERS: PluggableProviderMeta[] = [
     setupHint: 'Không cần API key vẫn dùng ngay được: xuất file CSV từ các tool này rồi tải lên ở mục "5. Nhập / Xuất Excel".',
     testable: false,
     description: 'Hỗ trợ nhập trực tiếp file CSV/JSON từ các tool này (tự nhận diện cột R14/R7/R3/R1, TR, doanh số) và mở sẵn cổng API khi team mua gói API.',
-    capabilities: ['Auto-map cột CSV 6 tool phổ biến', 'Nhập chuỗi lịch sử R14..R1 & TR14..TR1', 'Doanh số & đơn hàng ước tính'],
+    capabilities: ['Auto-map cột CSV 7 tool phổ biến', 'Nhập chuỗi lịch sử R14..R1 & TR14..TR1', 'Doanh số & đơn hàng ước tính'],
     docsUrl: 'https://www.shophunter.io/',
   },
 ];
@@ -203,10 +258,10 @@ export function normalizeExternalProductRow(
   }
 
   const title = pickValue(lowerMap, [
-    'title', 'product title', 'product name', 'product', 'name', 'tên sản phẩm', 'item title', 'ad title',
+    'title', 'product title', 'product name', 'listing title', 'product', 'name', 'tên sản phẩm', 'item title', 'ad title',
   ]);
   const url = pickValue(lowerMap, [
-    'url', 'product url', 'product link', 'landing page', 'landing url', 'link', 'shop url', 'đường dẫn nguồn', 'source url',
+    'url', 'product url', 'product link', 'listing url', 'etsy url', 'landing page', 'landing url', 'link', 'shop url', 'đường dẫn nguồn', 'source url',
   ]);
   const salePrice = cleanNumber(
     pickValue(lowerMap, ['saleprice', 'sale_price', 'price', 'selling price', 'giá bán', 'giá bán quan sát', 'current price'])

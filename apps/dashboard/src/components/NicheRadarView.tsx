@@ -21,7 +21,7 @@ import {
   type NicheProductEntry,
 } from '@crh/analysis';
 import { ModalDialog } from './ui/Drawer';
-import { NicheHunterDrawer } from './NicheHunterDrawer';
+import { NicheHunterDrawer, type NicheIngestResult } from './NicheHunterDrawer';
 import {
   Award,
   Calculator,
@@ -80,12 +80,7 @@ interface NicheRadarViewProps {
   customNiches?: NicheDefinition[];
   launchIntent?: NicheRadarLaunchIntent | null;
   onLaunchIntentConsumed?: () => void;
-  onNicheIngested?: (result: {
-    niche: NicheDefinition;
-    createdStores: any[];
-    enqueuedJobs: any[];
-    savedAdsCount: number;
-  }) => Promise<void>;
+  onNicheIngested?: (result: NicheIngestResult) => Promise<void>;
   onDeleteNiche?: (nicheId: string) => Promise<void>;
   onUpdateNiche?: (
     nicheId: string,
@@ -1387,7 +1382,7 @@ export function NicheRadarView({
                 <Compass className="w-3.5 h-3.5" /> Săn Ngách Mới ngay
               </button>
               <button type="button" onClick={() => onNavigateTab('reports')} className="crh-btn-secondary px-4 py-2 text-xs">
-                <Upload className="w-3.5 h-3.5" /> Nhập CSV (6 Preset Tool)
+                <Upload className="w-3.5 h-3.5" /> Nhập CSV (7 Preset Tool)
               </button>
             </div>
           </div>
