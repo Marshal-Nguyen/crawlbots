@@ -1249,8 +1249,8 @@ export function CompetitorDashboard({
                       <li key={o.id} className="min-w-0">
                         <article className="h-full rounded-xl border border-[var(--crh-border-strong)] bg-[var(--crh-surface-tonal)] p-3 flex flex-col justify-between gap-2.5 min-w-0">
                           <div className="space-y-1.5 min-w-0">
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="text-[13px] font-bold text-[var(--crh-ink)] leading-snug truncate" title={o.label}>
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                              <h3 className="text-[13px] font-bold text-[var(--crh-ink)] leading-snug" title={o.label}>
                                 {o.label}
                               </h3>
                               <span
