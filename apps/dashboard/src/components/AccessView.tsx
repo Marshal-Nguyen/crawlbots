@@ -40,58 +40,58 @@ export function LoginView() {
   }
 
   return (
-    <main className="min-h-screen grid lg:grid-cols-12 bg-obsidian-950 text-slate-900">
-      {/* Left Brand Showcase Panel with Bespoke Telemetry Artwork */}
-      <section className="relative hidden lg:flex lg:col-span-6 xl:col-span-7 flex-col justify-between p-10 xl:p-14 overflow-hidden bg-obsidian-900 border-r border-slate-800/70">
-        <img
-          src="/images/auth-hero-bg.jpg"
-          alt=""
+    <main className="min-h-screen grid lg:grid-cols-12 bg-[#F2F4F7] text-slate-900">
+      {/* Left Brand Showcase Panel — Quiet Precision Bento Light Studio */}
+      <section className="relative hidden lg:flex lg:col-span-6 xl:col-span-7 flex-col justify-between p-10 xl:p-14 overflow-hidden bg-[#EBEEF3] border-r border-slate-200/90">
+        {/* Subtle Editorial Radial Accent */}
+        <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-90 select-none"
+          className="pointer-events-none absolute -top-24 -right-24 w-[420px] h-[420px] rounded-full bg-coral-500/[0.07] blur-3xl"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050811] via-[#050811]/55 to-[#050811]/30"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#050811]/90 via-[#050811]/45 to-transparent"
+          className="pointer-events-none absolute -bottom-24 -left-24 w-[380px] h-[380px] rounded-full bg-cerulean-500/[0.08] blur-3xl"
         />
 
         {/* Brand Lockup */}
         <div className="relative z-10 flex items-center gap-3.5">
-          <img
-            src="/images/brand-mark.png"
-            alt="Commerce Research Hub"
-            className="w-11 h-11 rounded-xl border border-teal-400/25 shadow-crh-glow object-cover"
-          />
+          <div className="w-11 h-11 rounded-2xl bg-white border border-slate-200/90 shadow-crh-pill flex items-center justify-center">
+            <svg viewBox="0 0 28 28" className="w-6 h-6 text-slate-900" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+              <circle cx="14" cy="14" r="10.5" />
+              <ellipse cx="14" cy="14" rx="4.8" ry="10.5" />
+              <line x1="3.5" y1="14" x2="24.5" y2="14" />
+              <path d="M5.5 8.5C8.5 10 19.5 10 22.5 8.5" />
+              <path d="M5.5 19.5C8.5 18 19.5 18 22.5 19.5" />
+              <circle cx="20.5" cy="7.5" r="2.2" fill="#E24D2E" stroke="none" />
+            </svg>
+          </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-bold tracking-[0.18em] text-teal-300 uppercase">
+              <span className="font-mono text-xs font-bold tracking-[0.16em] text-slate-900 uppercase">
                 COMMERCE RESEARCH HUB
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-400/25 text-[10px] font-mono font-semibold text-teal-300">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" aria-hidden />
-                v1.0
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-coral-50 border border-coral-200/80 text-[10px] font-mono font-bold text-coral-600">
+                <span className="w-1.5 h-1.5 rounded-full bg-coral-500" aria-hidden />
+                v2.0
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               Enterprise Competitor Intelligence &amp; Unified Crawler
             </p>
           </div>
         </div>
 
-        {/* Editorial Headline & Telemetry Capabilities */}
+        {/* Editorial Headline & Bento Telemetry Showcase */}
         <div className="relative z-10 max-w-xl space-y-8">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.05] border border-white/10 text-[11px] font-medium text-teal-200 backdrop-blur-sm">
-              <Radar className="w-3.5 h-3.5 text-teal-400" aria-hidden />
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200/90 shadow-2xs text-[11px] font-semibold text-slate-700">
+              <Radar className="w-3.5 h-3.5 text-coral-500" aria-hidden />
               US · UK · AU · EU Multi-Market Intelligence
             </div>
-            <h2 className="text-3xl xl:text-4xl font-extrabold tracking-tight text-white leading-[1.15]">
-              Giám sát giá đối thủ, bóc tách Unit Economics &amp; ra quyết định bằng dữ liệu thật.
+            <h2 className="text-3xl xl:text-4xl font-bold tracking-tight text-slate-900 leading-[1.16]">
+              Giám sát giá đối thủ, săn ngách R/TR &amp; quyết định bằng dữ liệu thật.
             </h2>
-            <p className="text-sm text-slate-300/90 leading-relaxed max-w-lg">
+            <p className="text-sm text-slate-600 leading-relaxed max-w-lg">
               Thu thập danh mục Shopify, Sitemap đa nền tảng, chấm điểm cơ hội 6 tiêu chí và chạy kịch bản biên lợi nhuận 3 tầng trong một trạm điều hành duy nhất.
             </p>
           </div>
@@ -102,29 +102,32 @@ export function LoginView() {
                 icon: Globe2,
                 title: 'Unified Crawler',
                 desc: 'Shopify JSON, Sitemap .xml.gz & JS fallback',
+                accent: 'bg-coral-50 border-coral-200/80 text-coral-600',
               },
               {
                 icon: BarChart3,
                 title: 'Unit Economics',
                 desc: '3 kịch bản CPA / ROAS hòa vốn chính xác',
+                accent: 'bg-cerulean-50 border-cerulean-200/80 text-cerulean-600',
               },
               {
                 icon: ShieldCheck,
                 title: 'Zero-Trust Ready',
                 desc: 'RBAC theo workspace, SSRF pin IP & audit',
+                accent: 'bg-emerald-50 border-emerald-200/80 text-emerald-700',
               },
             ].map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
-                  className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 backdrop-blur-md"
+                  className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-crh-card"
                 >
-                  <div className="w-8 h-8 rounded-lg bg-teal-500/15 border border-teal-400/20 flex items-center justify-center text-teal-300 mb-3">
+                  <div className={`w-8 h-8 rounded-xl border flex items-center justify-center mb-3 ${item.accent}`}>
                     <Icon className="w-4 h-4" aria-hidden />
                   </div>
-                  <div className="text-xs font-bold text-white">{item.title}</div>
-                  <p className="mt-1 text-[11px] text-slate-400 leading-snug">{item.desc}</p>
+                  <div className="text-xs font-bold text-slate-900">{item.title}</div>
+                  <p className="mt-1 text-[11px] text-slate-500 leading-snug">{item.desc}</p>
                 </div>
               );
             })}
@@ -132,52 +135,40 @@ export function LoginView() {
         </div>
 
         {/* Footer Caption */}
-        <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-500 border-t border-white/10 pt-5">
+        <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-200/80 pt-5">
           <span>Bản quyền nội bộ doanh nghiệp · PostgreSQL &amp; Redis Telemetry</span>
-          <span className="font-mono text-slate-400">RFC 9309 Compliant</span>
+          <span className="font-mono text-slate-600">RFC 9309 Compliant</span>
         </div>
       </section>
 
       {/* Right Auth Form Column */}
-      <section className="lg:col-span-6 xl:col-span-5 flex items-center justify-center p-5 sm:p-10 bg-[#f4f6fa] relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="lg:hidden pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-obsidian-900 to-transparent"
-        />
-
+      <section className="lg:col-span-6 xl:col-span-5 flex items-center justify-center p-5 sm:p-10 bg-[#F2F4F7] relative overflow-hidden">
         <div className="relative w-full max-w-[420px] crh-view-enter">
           {/* Mobile Brand Header */}
           <div className="lg:hidden flex justify-center mb-6">
-            <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-md">
-              <img
-                src="/images/brand-mark.png"
-                alt="Commerce Research Hub"
-                className="w-10 h-10 rounded-xl border border-teal-400/30 shadow-crh-glow object-cover"
-              />
+            <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-white border border-slate-200/90 shadow-crh-pill">
+              <div className="w-9 h-9 rounded-xl bg-coral-50 border border-coral-200/80 flex items-center justify-center text-coral-600">
+                <Radar className="w-5 h-5" aria-hidden />
+              </div>
               <div>
-                <p className="font-mono text-xs font-bold tracking-[0.16em] text-teal-300 uppercase">
+                <p className="font-mono text-xs font-bold tracking-[0.14em] text-slate-900 uppercase">
                   COMMERCE RESEARCH HUB
                 </p>
-                <p className="text-[11px] text-slate-300">Competitor Intelligence</p>
+                <p className="text-[11px] text-slate-500">Competitor Intelligence</p>
               </div>
             </div>
           </div>
 
-          <div className="rounded-3xl border border-slate-200/90 bg-white p-8 sm:p-9 shadow-[0_24px_60px_-24px_rgba(15,23,42,0.18)]">
+          <div className="rounded-[24px] border border-slate-200/80 bg-white p-8 sm:p-9 shadow-crh-pop">
             <div className="flex items-center justify-between">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-600">
-                <Lock className="w-3 h-3 text-teal-600" aria-hidden />
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-coral-50 border border-coral-200/80 text-[11px] font-semibold text-coral-700">
+                <Lock className="w-3 h-3 text-coral-500" aria-hidden />
                 Truy cập nội bộ
               </div>
-              <img
-                src="/images/brand-mark.png"
-                alt=""
-                aria-hidden="true"
-                className="hidden lg:block w-8 h-8 rounded-lg object-cover border border-slate-200"
-              />
+              <span className="font-mono text-[10px] font-bold text-slate-400">CRH STUDIO</span>
             </div>
 
-            <h1 className="mt-6 text-2xl font-extrabold tracking-tight text-slate-900">
+            <h1 className="mt-6 text-2xl font-bold tracking-tight text-slate-900">
               Đăng nhập
             </h1>
             <p className="mt-1.5 text-sm text-slate-500">
@@ -200,7 +191,7 @@ export function LoginView() {
                   placeholder="admin@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300/90 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600 transition-[background-color,border-color,box-shadow] duration-150"
+                  className="crh-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
 
@@ -220,7 +211,7 @@ export function LoginView() {
                   placeholder="••••••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300/90 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600 transition-[background-color,border-color,box-shadow] duration-150"
+                  className="crh-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
 
@@ -244,15 +235,15 @@ export function LoginView() {
 
             <div className="mt-7 pt-5 border-t border-slate-100 grid grid-cols-3 gap-2 text-[11px] text-slate-500">
               <div className="flex items-center gap-1.5">
-                <Globe2 className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
+                <Globe2 className="w-3.5 h-3.5 text-coral-500 shrink-0" aria-hidden />
                 <span>Sitemap + JS</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
+                <BarChart3 className="w-3.5 h-3.5 text-cerulean-600 shrink-0" aria-hidden />
                 <span>So sánh giá</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden />
                 <span>RBAC · SSRF</span>
               </div>
             </div>
@@ -297,36 +288,25 @@ export function CreateWorkspaceView({ onCancel }: { onCancel?: () => void }) {
   const selectedMarketInfo = SUPPORTED_MARKETS.find((m) => m.code === market);
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-[#f3f5f9] p-5 relative overflow-hidden">
-      <div className="w-full max-w-xl rounded-3xl border border-slate-200/90 bg-white overflow-hidden shadow-[0_24px_60px_-24px_rgba(15,23,42,0.16)] crh-view-enter">
-        {/* Obsidian Visual Header */}
-        <div className="relative px-8 py-7 bg-obsidian-900 text-white overflow-hidden border-b border-slate-800">
-          <img
-            src="/images/cockpit-banner-bg.jpg"
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-80"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070b14] via-[#070b14]/80 to-transparent"
-          />
-          <div className="relative z-10 flex items-center gap-3">
-            <img
-              src="/images/brand-mark.png"
-              alt="CRH"
-              className="w-10 h-10 rounded-xl border border-teal-400/25 shadow-crh-glow object-cover"
-            />
+    <main className="min-h-screen flex items-center justify-center bg-[#F2F4F7] p-5 relative overflow-hidden">
+      <div className="w-full max-w-xl rounded-[24px] border border-slate-200/80 bg-white overflow-hidden shadow-crh-pop crh-view-enter">
+        {/* Quiet Precision Bento Header */}
+        <div className="relative px-8 py-6 bg-[#F8F9FB] border-b border-slate-200/80">
+          <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-coral-500 via-amber-400 to-cerulean-400" />
+          <div className="relative z-10 flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" aria-hidden />
+            </div>
             <div>
-              <p className="font-mono text-[11px] font-bold tracking-[0.16em] text-teal-300 uppercase">
+              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-coral-600 uppercase">
                 COMMERCE RESEARCH HUB
               </p>
-              <h1 className="text-xl font-extrabold tracking-tight text-white mt-0.5">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 mt-0.5">
                 Tạo không gian nghiên cứu
               </h1>
             </div>
           </div>
-          <p className="relative z-10 mt-3 text-xs text-slate-300/90 max-w-md leading-relaxed">
+          <p className="relative z-10 mt-2.5 text-xs text-slate-500 max-w-md leading-relaxed">
             Chọn thị trường mục tiêu và đơn vị tiền tệ để bắt đầu săn ngách, theo dõi đối thủ và lọc sản phẩm Win / Trend.
           </p>
         </div>
@@ -346,7 +326,7 @@ export function CreateWorkspaceView({ onCancel }: { onCancel?: () => void }) {
               placeholder="Ví dụ: US Pet Accessories 2026"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-xl border border-slate-300/90 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600 transition-[background-color,border-color,box-shadow] duration-150"
+              className="crh-input w-full px-3.5 py-2.5 text-sm"
             />
           </div>
 
@@ -361,7 +341,7 @@ export function CreateWorkspaceView({ onCancel }: { onCancel?: () => void }) {
               id="workspace-market"
               value={market}
               onChange={(e) => setMarket(e.target.value)}
-              className="w-full rounded-xl border border-slate-300/90 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600 transition-[border-color,box-shadow] duration-150"
+              className="crh-select w-full px-3.5 py-2.5 text-sm"
             >
               {SUPPORTED_MARKETS.map((m) => (
                 <option key={m.code} value={m.code}>
@@ -371,7 +351,7 @@ export function CreateWorkspaceView({ onCancel }: { onCancel?: () => void }) {
             </select>
             {selectedMarketInfo && (
               <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-500">
-                <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
+                <Layers className="w-3.5 h-3.5 text-coral-500 shrink-0" aria-hidden />
                 <span>
                   Tiền tệ báo cáo mặc định:{' '}
                   <strong className="font-mono text-slate-800">

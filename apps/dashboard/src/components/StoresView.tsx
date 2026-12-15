@@ -202,7 +202,7 @@ export function StoresView({
         <div>
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
             Store &amp; Đối thủ đang theo dõi{' '}
-            <span className="font-mono text-sm font-bold text-teal-700">({stores.length})</span>
+            <span className="font-mono text-sm font-bold text-coral-600">({stores.length})</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Theo dõi nền tảng kỹ thuật, tổng số sản phẩm đã thu thập, mốc giá công ty và thư viện quảng cáo
@@ -235,7 +235,7 @@ export function StoresView({
       {/* Empty States (D1) */}
       {stores.length === 0 ? (
         <div className="crh-card p-12 text-center space-y-3.5">
-          <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
             <StoreIcon className="w-7 h-7" />
           </div>
           <h3 className="text-base font-bold text-slate-900">
@@ -276,24 +276,24 @@ export function StoresView({
             return (
               <div
                 key={store.id}
-                className={`crh-card-interactive relative overflow-hidden p-5 flex flex-col justify-between ${store.isOwnStore ? 'border-teal-500/80 ring-1 ring-teal-500/20' : ''}`}
+                className={`crh-card-interactive relative overflow-hidden p-5 flex flex-col justify-between ${store.isOwnStore ? 'border-coral-400/80 ring-1 ring-coral-500/15' : ''}`}
               >
                 {store.isOwnStore && (
-                  <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-teal-500 to-emerald-400" />
+                  <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-coral-500 to-amber-400" />
                 )}
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                         {store.name}
-                        {store.isOwnStore && <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold whitespace-nowrap">CÔNG TY</span>}
-                        {store.niche && <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200/80 text-[10px] font-semibold whitespace-nowrap">{store.niche}</span>}
+                        {store.isOwnStore && <span className="px-1.5 py-0.5 rounded bg-coral-500 text-white text-[10px] font-bold whitespace-nowrap">CÔNG TY</span>}
+                        {store.niche && <span className="px-2 py-0.5 rounded-md bg-cerulean-50 text-cerulean-700 border border-cerulean-200/80 text-[10px] font-semibold whitespace-nowrap">{store.niche}</span>}
                       </h3>
                       <a
                         href={store.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-xs font-mono text-teal-600 hover:underline flex items-center gap-1 mt-0.5"
+                        className="text-xs font-mono text-coral-600 hover:underline flex items-center gap-1 mt-0.5"
                       >
                         {store.domain} <ExternalLink className="w-3 h-3" />
                       </a>
@@ -303,7 +303,7 @@ export function StoresView({
 
                   {onToggleOwnStore && (
                     <label className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
-                      <input type="checkbox" checked={!!store.isOwnStore} onChange={() => void onToggleOwnStore(store)} className="accent-teal-600" />
+                      <input type="checkbox" checked={!!store.isOwnStore} onChange={() => void onToggleOwnStore(store)} className="accent-coral-500" />
                       Store của công ty (làm mốc so sánh giá)
                     </label>
                   )}
@@ -366,7 +366,7 @@ export function StoresView({
                       <button
                         type="button"
                         onClick={() => onInspectGoogleAdvertiser(store)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-teal-50 text-teal-800 hover:bg-teal-100 border border-teal-200 text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-coral-50 text-coral-700 hover:bg-coral-100 border border-coral-200/80 text-xs font-semibold transition"
                       >
                         <Building2 className="w-3 h-3" /> Soi Pháp nhân QC
                       </button>
@@ -403,14 +403,14 @@ export function StoresView({
                               <button
                                 type="button"
                                 onClick={() => onViewStoreProducts(store)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-teal-300 text-slate-800 font-semibold transition-colors"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-coral-300 text-slate-800 font-semibold transition-colors"
                               >
-                                <ShoppingBag className="w-3 h-3 text-teal-600" aria-hidden />
+                                <ShoppingBag className="w-3 h-3 text-coral-500" aria-hidden />
                                 Xem SP
                               </button>
                             )}
                             {onCrawlStore && (
-                              <button type="button" disabled={!!active || crawling === store.id} onClick={() => crawl(store)} className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-semibold shrink-0">
+                              <button type="button" disabled={!!active || crawling === store.id} onClick={() => crawl(store)} className="crh-btn-primary px-2.5 py-1 text-[11px] shrink-0">
                                 {active ? 'Đang crawl...' : 'Crawl sản phẩm'}
                               </button>
                             )}

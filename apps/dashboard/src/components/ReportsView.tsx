@@ -203,17 +203,17 @@ export function ReportsView({
             }}
             className="crh-btn-secondary px-3.5 py-2 text-xs"
           >
-            <Upload className="w-3.5 h-3.5 text-teal-600" /> Nhập CSV / JSON
+            <Upload className="w-3.5 h-3.5 text-coral-500" /> Nhập CSV / JSON
           </button>
         </div>
       </div>
 
-      {/* Analysis workbook: featured Obsidian-accent export */}
-      <div className="crh-card relative overflow-hidden p-6 border-teal-500/35 flex flex-col md:flex-row md:items-center justify-between gap-5">
-        <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-teal-500 via-emerald-400 to-sky-400" />
+      {/* Analysis workbook: featured Signal Coral export */}
+      <div className="crh-card relative overflow-hidden p-6 border-coral-300/70 flex flex-col md:flex-row md:items-center justify-between gap-5">
+        <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-coral-500 via-amber-400 to-cerulean-400" />
         <div className="space-y-2">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center shrink-0">
               <FileSpreadsheet className="w-4 h-4" />
             </span>
             File phân tích đối thủ (Excel / Google Sheets)
@@ -227,8 +227,8 @@ export function ReportsView({
               <legend className="text-[11px] font-bold text-slate-700">Store đưa vào file</legend>
               <div className="mt-1.5 flex flex-wrap gap-2">
                 {stores.map((store) => (
-                  <label key={store.id} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-medium cursor-pointer transition-colors ${selectedStoreIds.includes(store.id) ? 'border-teal-300 bg-teal-50 text-teal-900' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}>
-                    <input type="checkbox" checked={selectedStoreIds.includes(store.id)} onChange={() => toggleStore(store.id)} className="accent-teal-600" />
+                  <label key={store.id} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-medium cursor-pointer transition-colors ${selectedStoreIds.includes(store.id) ? 'border-coral-300 bg-coral-50 text-coral-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}>
+                    <input type="checkbox" checked={selectedStoreIds.includes(store.id)} onChange={() => toggleStore(store.id)} className="accent-coral-500" />
                     {store.name}{store.isOwnStore ? ' (công ty)' : ''} · {productCount(store.id)} SP
                   </label>
                 ))}
@@ -288,7 +288,7 @@ export function ReportsView({
 
         <div className="crh-card-interactive p-5 space-y-3 flex flex-col justify-between">
           <div>
-            <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/70 text-teal-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-coral-50 border border-coral-200/70 text-coral-600 flex items-center justify-center">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <h3 className="text-sm font-bold text-slate-900 mt-3">
@@ -311,7 +311,7 @@ export function ReportsView({
 
         <div className="crh-card-interactive p-5 space-y-3 flex flex-col justify-between">
           <div>
-            <div className="w-10 h-10 rounded-xl bg-purple-50 border border-purple-200/70 text-purple-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-cerulean-50 border border-cerulean-200/70 text-cerulean-600 flex items-center justify-center">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <h3 className="text-sm font-bold text-slate-900 mt-3">
@@ -325,7 +325,7 @@ export function ReportsView({
             type="button"
             disabled={downloadingType === 'ads'}
             onClick={() => void handleDownload('ads')}
-            className="w-full py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 active:scale-[0.985] text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 shadow-sm"
+            className="w-full py-2.5 bg-cerulean-500 hover:bg-cerulean-600 disabled:opacity-50 active:scale-[0.985] text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-[background-color,transform] duration-150 shadow-sm"
           >
             {downloadingType === 'ads' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             {downloadingType === 'ads' ? 'Đang tải...' : 'Tải CSV Ad Creatives'}
@@ -350,7 +350,7 @@ export function ReportsView({
             onClick={() => void handleDownload('opportunities')}
             className="crh-btn-obsidian w-full py-2.5 text-xs"
           >
-            {downloadingType === 'opportunities' ? <Loader2 className="w-4 h-4 animate-spin text-teal-300" /> : <Download className="w-4 h-4 text-teal-300" />}
+            {downloadingType === 'opportunities' ? <Loader2 className="w-4 h-4 animate-spin text-coral-300" /> : <Download className="w-4 h-4 text-coral-300" />}
             {downloadingType === 'opportunities' ? 'Đang tải...' : 'Tải CSV Bảng Xếp hạng'}
           </button>
         </div>
@@ -434,20 +434,20 @@ export function ReportsView({
                     <tr key={c.productId} className="hover:bg-slate-50/60 transition">
                       <td className="p-3.5 font-bold font-mono text-slate-800">{c.rank ? `#${c.rank}` : '—'}</td>
                       <td className="p-3.5 font-bold text-slate-900 max-w-xs">{c.productTitle}</td>
-                      <td className="p-3.5 text-teal-700 font-semibold">{c.brand}</td>
+                      <td className="p-3.5 text-cerulean-700 font-semibold">{c.brand}</td>
                       <td className="p-3.5 font-mono text-slate-900">
                         {c.salePrice} {c.currency} ({c.market})
                       </td>
                       <td className="p-3.5 font-mono">
                         {c.opportunityScore !== null ? (
-                          <span className="font-bold text-teal-800 text-sm">
+                          <span className="font-bold text-coral-600 text-sm">
                             {c.opportunityScore} <span className="text-[10px] text-slate-400 font-normal">/ 5.0</span>
                           </span>
                         ) : (
                           <span className="text-slate-400 italic">Chưa tính (Incomplete)</span>
                         )}
                       </td>
-                      <td className="p-3.5 font-mono text-teal-700 font-bold">{c.completenessPercent}%</td>
+                      <td className="p-3.5 font-mono text-slate-800 font-bold">{c.completenessPercent}%</td>
                       <td className="p-3.5">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -568,7 +568,7 @@ export function ReportsView({
                       value="products"
                       checked={importType === 'products'}
                       onChange={() => { setImportType('products'); setPreviewRows(null); }}
-                      className="accent-teal-600"
+                      className="accent-coral-500"
                     />
                     <span>Sản phẩm quan sát (Products)</span>
                   </label>
@@ -579,7 +579,7 @@ export function ReportsView({
                       value="ads"
                       checked={importType === 'ads'}
                       onChange={() => { setImportType('ads'); setPreviewRows(null); }}
-                      className="accent-teal-600"
+                      className="accent-coral-500"
                     />
                     <span>Ad Creatives & Hooks (Ads)</span>
                   </label>
@@ -692,7 +692,7 @@ export function ReportsView({
                 <button
                   type="submit"
                   disabled={importing}
-                  className="px-4 py-2 font-semibold bg-teal-600 hover:bg-teal-700 text-white rounded-lg transition shadow-sm"
+                  className="crh-btn-primary px-4 py-2 text-xs"
                 >
                   {importing ? 'Đang xử lý...' : previewRows ? 'Xác nhận Nhập' : 'Xem trước'}
                 </button>

@@ -54,17 +54,17 @@ export function SlideOverDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex justify-end bg-obsidian-950/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/35 backdrop-blur-[3px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className={`relative w-full ${widthClass} h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col crh-drawer-enter`}
+        className={`relative w-full ${widthClass} h-full bg-[var(--crh-surface)] shadow-2xl border-l border-[var(--crh-border)] flex flex-col crh-drawer-enter`}
       >
-        <div className="shrink-0 px-6 py-4 border-b border-slate-200/90 bg-white flex items-start justify-between gap-4">
+        <div className="shrink-0 px-6 py-4 border-b border-[var(--crh-border)] bg-[var(--crh-surface)] flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-extrabold text-slate-900 tracking-tight leading-snug line-clamp-2">
+            <h2 className="text-base font-bold text-[var(--crh-ink)] tracking-tight leading-snug line-clamp-2">
               {title}
             </h2>
             {subtitle && <div className="mt-1">{subtitle}</div>}
@@ -75,7 +75,7 @@ export function SlideOverDrawer({
               type="button"
               onClick={onClose}
               aria-label="Đóng bảng chi tiết"
-              className="w-8 h-8 rounded-xl hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors"
+              className="w-8 h-8 rounded-full hover:bg-[var(--crh-surface-subtle)] text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)] flex items-center justify-center transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -133,24 +133,24 @@ export function ModalDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-obsidian-950/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[3px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className={`relative w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-slate-200 crh-modal-enter`}
+        className={`relative w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-[20px] bg-[var(--crh-surface)] shadow-crh-pop border border-[var(--crh-border)] crh-modal-enter`}
       >
-        <div className="sticky top-0 z-10 px-6 py-4 border-b border-slate-100 bg-white/95 backdrop-blur-sm flex items-start justify-between gap-4">
+        <div className="sticky top-0 z-10 px-6 py-4 border-b border-[var(--crh-border)] bg-[var(--crh-surface)]/95 backdrop-blur-sm flex items-start justify-between gap-4">
           <div>
-            <h3 className="text-base font-extrabold text-slate-900 tracking-tight">{title}</h3>
-            {description && <p className="text-xs text-slate-500 mt-0.5">{description}</p>}
+            <h3 className="text-base font-bold text-[var(--crh-ink)] tracking-tight">{title}</h3>
+            {description && <p className="text-xs text-[var(--crh-ink-muted)] mt-0.5">{description}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng hộp thoại"
-            className="w-8 h-8 rounded-xl hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors shrink-0"
+            className="w-8 h-8 rounded-full hover:bg-[var(--crh-surface-subtle)] text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)] flex items-center justify-center transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

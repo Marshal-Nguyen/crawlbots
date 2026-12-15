@@ -1,8 +1,31 @@
 'use client';
 
-import React from 'react';
-import { Workspace, getMarketInfo } from '@crh/shared';
-import { Layers, Menu, X, Plus, LogOut, ChevronRight, Pencil } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Ad,
+  CollectionJob,
+  JobState,
+  NicheDefinition,
+  Product,
+  Store,
+  Workspace,
+  getMarketInfo,
+} from '@crh/shared';
+import {
+  Bell,
+  ChevronRight,
+  Flame,
+  Layers,
+  LogOut,
+  Megaphone,
+  Menu,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  Store as StoreIcon,
+  X,
+} from 'lucide-react';
 
 interface HeaderProps {
   userName: string;
@@ -20,6 +43,16 @@ interface HeaderProps {
   tabLabel?: string;
   crawlProgress?: { active: number; total: number; succeeded: number };
   onOpenJobs?: () => void;
+  products?: Product[];
+  stores?: Store[];
+  niches?: NicheDefinition[];
+  ads?: Ad[];
+  jobs?: CollectionJob[];
+  workerOnline?: boolean;
+  onOpenProduct?: (product: Product) => void;
+  onOpenStore?: (store: Store) => void;
+  onOpenNiche?: (nicheName: string) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
 export function Header({
@@ -34,102 +67,315 @@ export function Header({
   onSelectWorkspace,
   mobileMenuOpen,
   onToggleMobileMenu,
-  sectionLabel,
-  tabLabel,
   crawlProgress,
   onOpenJobs,
+  products = [],
+  stores = [],
+  niches = [],
+  ads = [],
+  jobs = [],
+  workerOnline = false,
+  onOpenProduct,
+  onOpenStore,
+  onOpenNiche,
+  onNavigateTab,
 }: HeaderProps) {
   const currentWs = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
-  const marketInfo = currentWs ? getMarketInfo(currentWs.targetMarket) : null;
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const bellRef = useRef<HTMLDivElement>(null);
+
+  // Cmd+K / Ctrl+K shortcut focuses global search pill
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchOpen(true);
+      } else if (e.key === 'Escape') {
+        setSearchOpen(false);
+        setBellOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
+        setBellOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return null;
+    const matchedProducts = products
+      .filter(
+        (p) =>
+          p.title.toLowerCase().includes(q) ||
+          (p.brand || '').toLowerCase().includes(q) ||
+          (p.storeName || '').toLowerCase().includes(q) ||
+          (p.niche || '').toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+    const matchedStores = stores
+      .filter((s) => s.name.toLowerCase().includes(q) || s.domain.toLowerCase().includes(q))
+      .slice(0, 4);
+    const matchedNiches = niches
+      .filter(
+        (n) =>
+          n.name.toLowerCase().includes(q) ||
+          (n.keywords || []).some((k) => k.toLowerCase().includes(q))
+      )
+      .slice(0, 3);
+    const matchedAds = ads
+      .filter(
+        (a) =>
+          a.advertiserName.toLowerCase().includes(q) ||
+          (a.hookText || '').toLowerCase().includes(q) ||
+          (a.headline || '').toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+    return {
+      products: matchedProducts,
+      stores: matchedStores,
+      niches: matchedNiches,
+      ads: matchedAds,
+      total: matchedProducts.length + matchedStores.length + matchedNiches.length + matchedAds.length,
+    };
+  }, [searchQuery, products, stores, niches, ads]);
+
+  const issueJobsCount = useMemo(
+    () => jobs.filter((j) => j.state === JobState.BLOCKED || j.state === JobState.FAILED).length,
+    [jobs]
+  );
+  const recentJobs = useMemo(
+    () =>
+      [...jobs]
+        .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+        .slice(0, 5),
+    [jobs]
+  );
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-white/85 backdrop-blur-xl border-b border-slate-200/85">
-      <div className="h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
-        {/* Left: Mobile Trigger + Brand (mobile) OR Breadcrumb Context (desktop) */}
-        <div className="flex items-center gap-3 min-w-0">
+    <header className="sticky top-0 z-30 h-16 bg-[var(--crh-shell)]/90 backdrop-blur-xl">
+      <div className="h-full px-4 sm:px-6 lg:px-7 flex items-center justify-between gap-3">
+        {/* Left: Mobile menu button + Dribbble-inspired rounded pill Global Search */}
+        <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-md">
           <button
             type="button"
             onClick={onToggleMobileMenu}
             aria-label={mobileMenuOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
-            className="lg:hidden p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+            className="lg:hidden w-9 h-9 rounded-full bg-[var(--crh-surface)] shadow-crh-pill text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] flex items-center justify-center shrink-0 transition-colors"
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
 
-          {/* Compact Brand for Mobile/Tablet (Desktop brand lives in Obsidian Sidebar) */}
-          <div className="flex lg:hidden items-center gap-2 shrink-0">
-            <img
-              src="/images/brand-mark.png"
-              alt="CRH"
-              className="w-8 h-8 shrink-0 rounded-lg border border-slate-800/15 object-cover"
-            />
-            <span className="hidden sm:inline font-bold text-sm text-slate-900 tracking-tight">
-              CRH
-            </span>
-          </div>
+          <div ref={searchBoxRef} className="relative flex-1 min-w-0">
+            <div className="relative flex items-center">
+              <span className="pointer-events-none absolute left-1.5 w-7 h-7 rounded-full bg-[var(--crh-surface)] shadow-xs flex items-center justify-center text-[var(--crh-ink-muted)]">
+                <Search className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />
+              </span>
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="Tìm nhanh sản phẩm, store, ngách hoặc quảng cáo"
+                placeholder="Tìm sản phẩm, store, ngách..."
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                className="w-full h-10 pl-10 pr-12 rounded-full bg-[var(--crh-surface)]/80 hover:bg-[var(--crh-surface)] focus:bg-[var(--crh-surface)] border border-[var(--crh-border)] focus:border-coral-400 text-xs text-[var(--crh-ink)] placeholder:text-[var(--crh-ink-muted)] shadow-xs focus:outline-none focus:ring-2 focus:ring-coral-500/15 transition-[background-color,border-color,box-shadow] duration-150"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  className="absolute right-2.5 p-1 rounded-full text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex absolute right-3 px-1.5 py-0.5 rounded-md bg-[var(--crh-surface-subtle)] text-[10px] font-mono text-[var(--crh-ink-muted)] pointer-events-none">
+                  ⌘K
+                </kbd>
+              )}
+            </div>
 
-          {/* Desktop Active Breadcrumb */}
-          <div className="hidden lg:flex items-center gap-2 text-xs min-w-0 shrink-0">
-            <span className="font-semibold text-slate-400">CRH</span>
-            {sectionLabel && (
-              <>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden />
-                <span className="font-semibold text-slate-600 whitespace-nowrap">{sectionLabel}</span>
-              </>
-            )}
-            {tabLabel && tabLabel !== sectionLabel && (
-              <>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" aria-hidden />
-                <span className="font-bold text-slate-900 whitespace-nowrap">{tabLabel}</span>
-              </>
+            {searchOpen && searchQuery.trim().length > 0 && searchResults && (
+              <div
+                role="listbox"
+                aria-label="Kết quả tìm kiếm nhanh"
+                className="absolute left-0 right-0 mt-2 rounded-2xl bg-[var(--crh-surface)] border border-[var(--crh-border)] shadow-crh-pop overflow-hidden z-50 max-h-[70vh] overflow-y-auto"
+              >
+                {searchResults.total === 0 ? (
+                  <div className="p-5 text-center text-xs text-[var(--crh-ink-muted)]">
+                    Không tìm thấy kết quả khớp &ldquo;{searchQuery}&rdquo; trong workspace hiện tại.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--crh-border)] text-xs">
+                    {searchResults.products.length > 0 && (
+                      <div className="p-2">
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          Sản phẩm ({searchResults.products.length})
+                        </div>
+                        {searchResults.products.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenProduct?.(p);
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-[var(--crh-surface-tonal)] flex items-center justify-between gap-2 text-left transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Package className="w-3.5 h-3.5 text-coral-500 shrink-0" />
+                              <span className="truncate font-medium text-[var(--crh-ink)]">{p.title}</span>
+                            </span>
+                            {p.salePrice != null && (
+                              <span className="font-mono text-[11px] font-semibold text-[var(--crh-ink-secondary)] shrink-0 tabular-nums">
+                                {p.salePrice} {p.currency}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {searchResults.stores.length > 0 && (
+                      <div className="p-2">
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          Store đối thủ ({searchResults.stores.length})
+                        </div>
+                        {searchResults.stores.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenStore?.(s);
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-[var(--crh-surface-tonal)] flex items-center justify-between gap-2 text-left transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <StoreIcon className="w-3.5 h-3.5 text-cerulean-500 shrink-0" />
+                              <span className="truncate font-medium text-[var(--crh-ink)]">{s.name}</span>
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--crh-ink-muted)] shrink-0">
+                              {s.domain}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {searchResults.niches.length > 0 && (
+                      <div className="p-2">
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          Ngách ({searchResults.niches.length})
+                        </div>
+                        {searchResults.niches.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenNiche?.(n.name);
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-[var(--crh-surface-tonal)] flex items-center justify-between gap-2 text-left transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              <span className="truncate font-medium text-[var(--crh-ink)]">{n.name}</span>
+                            </span>
+                            <ChevronRight className="w-3.5 h-3.5 text-[var(--crh-ink-muted)] shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {searchResults.ads.length > 0 && (
+                      <div className="p-2">
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--crh-ink-muted)]">
+                          Quảng cáo ({searchResults.ads.length})
+                        </div>
+                        {searchResults.ads.map((a) => (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => {
+                              onNavigateTab?.('ads');
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-[var(--crh-surface-tonal)] flex items-center justify-between gap-2 text-left transition-colors"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Megaphone className="w-3.5 h-3.5 text-coral-500 shrink-0" />
+                              <span className="truncate font-medium text-[var(--crh-ink)]">
+                                {a.advertiserName} · {a.hookText || a.headline || a.platform}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
 
-        {/* Right: Live Crawl Pill, Workspace Switcher, Market Pill, User Chip & Sign Out */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink">
+        {/* Right: Live Crawl Pill, Workspace Pill, Bell Popover, User Avatar & Sign Out */}
+        <div className="flex items-center gap-2 min-w-0 shrink">
           {crawlProgress && crawlProgress.active > 0 && onOpenJobs && (
             <button
               type="button"
               onClick={onOpenJobs}
               title="Xem tiến độ crawl trực tiếp"
-              className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200/90 text-xs font-semibold text-teal-900 shrink-0 transition-colors"
+              className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-coral-100 hover:bg-coral-200/70 border border-coral-200 text-xs font-semibold text-coral-700 shrink-0 transition-colors"
             >
               <span className="relative flex h-2 w-2" aria-hidden>
-                <span className="absolute inline-flex h-full w-full rounded-full bg-teal-500 crh-pulse-ring" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-600" />
+                <span className="absolute inline-flex h-full w-full rounded-full bg-coral-500 crh-pulse-ring" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-coral-500" />
               </span>
               <span className="font-mono text-[11px] font-bold tabular-nums">
                 Đang crawl {(crawlProgress.total - crawlProgress.active).toLocaleString('en-US')}/{crawlProgress.total.toLocaleString('en-US')}
               </span>
             </button>
           )}
-          {userRole !== 'viewer' && (
-            <button
-              type="button"
-              onClick={onCreateWorkspace}
-              aria-label="Tạo workspace mới"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100/90 border border-teal-200/80 text-xs font-semibold text-teal-800 shrink-0 transition-colors active:scale-[0.98]"
-            >
-              <Plus className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
-              <span className="hidden sm:inline">Workspace</span>
-            </button>
-          )}
 
-          <div className="flex items-center gap-1 sm:gap-1.5 bg-slate-50 hover:bg-slate-100/80 px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200/90 transition-colors min-w-0 overflow-hidden max-w-[160px] sm:max-w-[260px]">
-            <Layers className="w-3.5 h-3.5 text-teal-600 shrink-0" aria-hidden />
-            <label
-              htmlFor="workspace-switcher"
-              className="text-[11px] text-slate-400 font-semibold hidden 2xl:inline shrink-0"
-            >
-              Workspace
-            </label>
+          {/* Workspace Switcher Pill */}
+          <div className="flex items-center gap-1.5 bg-[var(--crh-surface)] px-3 h-9 rounded-full shadow-crh-pill min-w-0 overflow-hidden max-w-[165px] sm:max-w-[235px]">
+            <Layers className="w-3.5 h-3.5 text-coral-500 shrink-0" strokeWidth={1.8} aria-hidden />
             <select
               id="workspace-switcher"
               aria-label="Chọn không gian nghiên cứu (Workspace)"
               value={activeWorkspaceId}
               onChange={(e) => onSelectWorkspace(e.target.value)}
-              className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer min-w-0 flex-1 truncate"
+              className="bg-transparent text-xs font-semibold text-[var(--crh-ink)] focus:outline-none cursor-pointer min-w-0 flex-1 truncate"
             >
               {workspaces.map((w) => {
                 const m = getMarketInfo(w.targetMarket);
@@ -146,42 +392,115 @@ export function Header({
                 onClick={onEditWorkspace}
                 aria-label="Chỉnh sửa hoặc xóa workspace hiện tại"
                 title="Chỉnh sửa / Xóa workspace"
-                className="pl-2 pr-0.5 py-0.5 border-l border-slate-200 text-slate-500 hover:text-teal-700 shrink-0 transition-colors"
+                className="pl-2 border-l border-[var(--crh-border)] text-[var(--crh-ink-muted)] hover:text-coral-600 shrink-0 transition-colors"
               >
                 <Pencil className="w-3.5 h-3.5" aria-hidden />
               </button>
             )}
           </div>
 
-          {currentWs && marketInfo && (
-            <div className="hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-mono shrink-0 shadow-xs">
-              <span>{marketInfo.flag}</span>
-              <span className="text-slate-200 font-semibold">{currentWs.targetMarket}</span>
-              <span className="text-slate-600">·</span>
-              <span className="text-teal-300 font-bold">{currentWs.reportingCurrency}</span>
-            </div>
+          {userRole !== 'viewer' && (
+            <button
+              type="button"
+              onClick={onCreateWorkspace}
+              aria-label="Tạo workspace mới"
+              title="Tạo workspace mới"
+              className="w-9 h-9 rounded-full bg-[var(--crh-surface)] hover:bg-coral-50 text-[var(--crh-ink-secondary)] hover:text-coral-600 shadow-crh-pill inline-flex items-center justify-center shrink-0 transition-colors active:scale-[0.96]"
+            >
+              <Plus className="w-4 h-4" strokeWidth={1.9} aria-hidden />
+            </button>
           )}
 
-          <div className="hidden md:flex items-center gap-2.5 pl-2.5 border-l border-slate-200/90 shrink-0">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-obsidian-850 to-slate-800 border border-teal-500/30 flex items-center justify-center text-teal-300 text-[11px] font-bold font-mono shadow-xs">
-              {userName.slice(0, 2).toUpperCase()}
-            </div>
-            <div className="text-left leading-tight hidden lg:block">
-              <div className="text-xs font-bold text-slate-900">{userName}</div>
-              <div className="text-[10px] text-teal-700 font-mono font-semibold uppercase tracking-wide">
-                {userRole}
+          {/* Circular Notification Bell (Crawler & Alerts) */}
+          <div ref={bellRef} className="relative hidden sm:block">
+            <button
+              type="button"
+              onClick={() => setBellOpen((v) => !v)}
+              aria-label="Trạng thái thu thập & thông báo"
+              title="Trạng thái thu thập & thông báo"
+              className="relative w-9 h-9 rounded-full bg-[var(--crh-surface)] hover:bg-[var(--crh-surface-tonal)] shadow-crh-pill flex items-center justify-center text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)] transition-colors"
+            >
+              <Bell className="w-4 h-4" strokeWidth={1.7} aria-hidden />
+              {(issueJobsCount > 0 || (crawlProgress && crawlProgress.active > 0)) && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-coral-500 ring-2 ring-[var(--crh-surface)]" />
+              )}
+            </button>
+
+            {bellOpen && (
+              <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-[var(--crh-surface)] border border-[var(--crh-border)] shadow-crh-pop overflow-hidden z-50">
+                <div className="px-4 py-3 border-b border-[var(--crh-border)] flex items-center justify-between">
+                  <span className="text-xs font-bold text-[var(--crh-ink)]">Hoạt động Crawl</span>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold text-[var(--crh-ink-secondary)]">
+                    <span className={`w-1.5 h-1.5 rounded-full ${workerOnline ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                    {workerOnline ? 'Worker Online' : 'Worker Sẵn sàng'}
+                  </span>
+                </div>
+                {recentJobs.length === 0 ? (
+                  <div className="p-5 text-center text-xs text-[var(--crh-ink-muted)]">
+                    Chưa có tiến trình crawl nào gần đây.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-[var(--crh-border)] max-h-64 overflow-y-auto text-xs">
+                    {recentJobs.map((j) => (
+                      <li key={j.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono font-semibold text-[var(--crh-ink)] truncate">{j.domain}</div>
+                          <div className="text-[10px] text-[var(--crh-ink-muted)] truncate">
+                            {j.resultSummary || j.state}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                            j.state === JobState.SUCCEEDED
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : j.state === JobState.BLOCKED || j.state === JobState.FAILED
+                                ? 'bg-coral-100 text-coral-700'
+                                : 'bg-cerulean-100 text-cerulean-700'
+                          }`}
+                        >
+                          {j.state}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {onOpenJobs && (
+                  <div className="p-2.5 border-t border-[var(--crh-border)] bg-[var(--crh-surface-tonal)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBellOpen(false);
+                        onOpenJobs();
+                      }}
+                      className="w-full py-1.5 rounded-xl bg-[var(--crh-surface)] hover:bg-coral-50 border border-[var(--crh-border)] text-xs font-semibold text-coral-600 transition-colors"
+                    >
+                      Mở trung tâm Tiến trình Crawl →
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold text-slate-600 hover:text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200/80 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5 hidden sm:inline" aria-hidden />
-            Đăng xuất
-          </button>
+          {/* Circular User Avatar + Minimal Sign Out Icon Button */}
+          <div className="flex items-center gap-1.5 pl-0.5">
+            <div
+              title={`${userName} (${userRole})`}
+              className="hidden md:flex w-9 h-9 rounded-full bg-gradient-to-br from-slate-800 to-slate-950 text-white text-[11px] font-bold font-mono items-center justify-center shadow-crh-pill ring-2 ring-[var(--crh-surface)] shrink-0"
+            >
+              {userName.slice(0, 2).toUpperCase()}
+            </div>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Đăng xuất"
+              title="Đăng xuất"
+              className="w-9 h-9 rounded-full bg-[var(--crh-surface)] hover:bg-coral-50 text-[var(--crh-ink-muted)] hover:text-coral-600 shadow-crh-pill inline-flex items-center justify-center shrink-0 transition-colors active:scale-[0.96]"
+            >
+              <LogOut className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />
+            </button>
+          </div>
         </div>
       </div>
     </header>

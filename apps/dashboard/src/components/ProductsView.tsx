@@ -527,7 +527,7 @@ export function ProductsView({
           }
         }}
         className={`group crh-card-interactive overflow-hidden flex flex-col cursor-pointer text-left ${
-          isSelected ? 'ring-2 ring-teal-500 border-teal-500' : ''
+          isSelected ? 'ring-2 ring-coral-500 border-coral-500' : ''
         }`}
       >
         {/* Clean 4:3 Product Image Stage */}
@@ -568,8 +568,8 @@ export function ProductsView({
             aria-pressed={isChecked}
             className={`absolute top-2.5 right-2.5 w-7 h-7 rounded-lg flex items-center justify-center border transition-colors ${
               isChecked
-                ? 'bg-teal-600 border-teal-500 text-white shadow-sm'
-                : 'bg-white/85 border-slate-200 text-slate-500 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-teal-700'
+                ? 'bg-coral-500 border-coral-500 text-white shadow-sm'
+                : 'bg-white/90 border-slate-200 text-slate-500 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-coral-600'
             }`}
           >
             {isChecked ? <Check className="w-3.5 h-3.5" /> : <GitCompare className="w-3.5 h-3.5" />}
@@ -587,12 +587,12 @@ export function ProductsView({
         <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
           <div>
             <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 mb-1">
-              <span className="font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md truncate">
+              <span className="font-semibold text-cerulean-700 bg-cerulean-50 px-2 py-0.5 rounded-md truncate">
                 {group}
               </span>
               <span className="font-mono text-slate-400 shrink-0">{product.market}</span>
             </div>
-            <h3 className="text-[13px] font-bold text-slate-900 leading-snug line-clamp-2 group-hover:text-teal-700 transition-colors">
+            <h3 className="text-[13px] font-bold text-slate-900 leading-snug line-clamp-2 group-hover:text-coral-600 transition-colors">
               {product.title}
             </h3>
             {(rankMetrics.rCurrent !== null || rankMetrics.trCurrent !== null) && (
@@ -625,7 +625,7 @@ export function ProductsView({
                 </div>
               )}
             </div>
-            <span className="text-[11px] font-semibold text-teal-700 opacity-80 group-hover:opacity-100 shrink-0">
+            <span className="text-[11px] font-semibold text-coral-600 opacity-85 group-hover:opacity-100 shrink-0">
               Chi tiết →
             </span>
           </div>
@@ -641,7 +641,7 @@ export function ProductsView({
         <section aria-label="Chia kho sản phẩm theo Store" className="crh-card p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-              <StoreIcon className="w-4 h-4 text-teal-600 shrink-0" aria-hidden />
+              <StoreIcon className="w-4 h-4 text-coral-500 shrink-0" aria-hidden />
               <span>Chia theo Store ({storeSummaries.filter((s) => !s.isUnassigned).length} store)</span>
               <span className="text-[11px] font-normal text-slate-500 hidden sm:inline">
                 · Chọn 1 đối thủ để tách riêng tệp sản phẩm hoặc chuyển chế độ xem &ldquo;Theo Store&rdquo;
@@ -651,7 +651,7 @@ export function ProductsView({
               <button
                 type="button"
                 onClick={() => setViewMode('by_store')}
-                className="text-[11px] font-bold text-teal-700 hover:text-teal-800 inline-flex items-center gap-1"
+                className="text-[11px] font-bold text-coral-600 hover:text-coral-700 inline-flex items-center gap-1"
               >
                 <StoreIcon className="w-3.5 h-3.5" aria-hidden />
                 Gom danh sách theo từng Store →
@@ -667,7 +667,7 @@ export function ProductsView({
               aria-pressed={effectiveSelectedStore === 'ALL'}
               className={`shrink-0 text-left px-3.5 py-2.5 rounded-xl border transition-colors min-w-[148px] ${
                 effectiveSelectedStore === 'ALL'
-                  ? 'bg-obsidian-900 text-white border-teal-400/50 shadow-xs'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-crh-pill'
                   : 'bg-slate-50/90 hover:bg-slate-100 text-slate-800 border-slate-200/90'
               }`}
             >
@@ -676,7 +676,7 @@ export function ProductsView({
                 <span
                   className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
                     effectiveSelectedStore === 'ALL'
-                      ? 'bg-teal-400/20 text-teal-200'
+                      ? 'bg-coral-500/25 text-coral-200'
                       : 'bg-white text-slate-700 border border-slate-200'
                   }`}
                 >
@@ -702,9 +702,9 @@ export function ProductsView({
                   aria-pressed={isActive}
                   className={`shrink-0 text-left px-3.5 py-2.5 rounded-xl border transition-colors min-w-[185px] max-w-[240px] ${
                     isActive
-                      ? 'bg-obsidian-900 text-white border-teal-400/60 shadow-xs'
+                      ? 'bg-coral-500 text-white border-coral-500 shadow-crh-pill'
                       : st.isOwnStore
-                        ? 'bg-teal-50/50 hover:bg-teal-50 text-slate-900 border-teal-200/90'
+                        ? 'bg-coral-50/50 hover:bg-coral-50 text-slate-900 border-coral-200/80'
                         : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90'
                   }`}
                 >
@@ -714,7 +714,7 @@ export function ProductsView({
                       {st.isOwnStore && (
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 ${
-                            isActive ? 'bg-teal-500 text-obsidian-950' : 'bg-teal-600 text-white'
+                            isActive ? 'bg-white/20 text-white' : 'bg-coral-500 text-white'
                           }`}
                         >
                           CÔNG TY
@@ -724,7 +724,7 @@ export function ProductsView({
                     <span
                       className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
                         isActive
-                          ? 'bg-teal-400/20 text-teal-200'
+                          ? 'bg-white/20 text-white'
                           : 'bg-slate-100 text-slate-800'
                       }`}
                     >
@@ -733,7 +733,7 @@ export function ProductsView({
                   </div>
                   <div
                     className={`mt-1 flex items-center gap-2 text-[11px] font-mono tabular-nums truncate ${
-                      isActive ? 'text-slate-300' : 'text-slate-500'
+                      isActive ? 'text-coral-100' : 'text-slate-500'
                     }`}
                   >
                     <span>
@@ -742,12 +742,12 @@ export function ProductsView({
                         : st.domain || 'Chưa có giá'}
                     </span>
                     {st.winningCount > 0 && (
-                      <span className={isActive ? 'text-emerald-300 font-bold' : 'text-emerald-700 font-bold'}>
+                      <span className={isActive ? 'text-white font-bold' : 'text-emerald-700 font-bold'}>
                         · {st.winningCount} Win
                       </span>
                     )}
                     {st.winningCount === 0 && st.discountedCount > 0 && (
-                      <span className={isActive ? 'text-rose-300' : 'text-rose-600'}>
+                      <span className={isActive ? 'text-coral-100' : 'text-rose-600'}>
                         · {st.discountedCount} sale
                       </span>
                     )}
@@ -761,21 +761,21 @@ export function ProductsView({
 
       {/* Selected Store Context Banner */}
       {activeStoreSummary && (
-        <div className="crh-card px-4 py-3 border-teal-200/90 bg-teal-50/35 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="crh-card px-4 py-3 border-coral-200/80 bg-coral-50/35 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-obsidian-900 text-teal-300 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-coral-500 text-white flex items-center justify-center shrink-0">
               <StoreIcon className="w-4 h-4" aria-hidden />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-extrabold text-slate-900 truncate">{activeStoreSummary.name}</h2>
                 {activeStoreSummary.isOwnStore && (
-                  <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded bg-coral-500 text-white text-[10px] font-bold">
                     STORE CÔNG TY
                   </span>
                 )}
                 {activeStoreSummary.niche && (
-                  <span className="px-2 py-0.5 rounded-md bg-white border border-teal-200 text-teal-800 text-[10px] font-semibold">
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-cerulean-200 text-cerulean-700 text-[10px] font-semibold">
                     {activeStoreSummary.niche}
                   </span>
                 )}
@@ -784,7 +784,7 @@ export function ProductsView({
                     href={activeStoreSummary.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] font-mono text-teal-700 hover:underline"
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-coral-600 hover:underline"
                   >
                     {activeStoreSummary.domain} <ExternalLink className="w-3 h-3" aria-hidden />
                   </a>
@@ -893,7 +893,7 @@ export function ProductsView({
 
             {/* Grid vs Table vs Grouped by Store Toggle */}
             <div
-              className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/90"
+              className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/80"
               role="group"
               aria-label="Kiểu hiển thị"
             >
@@ -902,9 +902,9 @@ export function ProductsView({
                 onClick={() => setViewMode('grid')}
                 aria-pressed={viewMode === 'grid'}
                 title="Xem dạng lưới ảnh"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   viewMode === 'grid'
-                    ? 'bg-obsidian-900 text-white shadow-xs'
+                    ? 'bg-white text-slate-900 shadow-crh-pill'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -916,9 +916,9 @@ export function ProductsView({
                 onClick={() => setViewMode('table')}
                 aria-pressed={viewMode === 'table'}
                 title="Xem dạng bảng dữ liệu"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   viewMode === 'table'
-                    ? 'bg-obsidian-900 text-white shadow-xs'
+                    ? 'bg-white text-slate-900 shadow-crh-pill'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -930,9 +930,9 @@ export function ProductsView({
                 onClick={() => setViewMode('by_store')}
                 aria-pressed={viewMode === 'by_store'}
                 title="Chia nhóm tách biệt theo từng Store"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   viewMode === 'by_store'
-                    ? 'bg-obsidian-900 text-white shadow-xs'
+                    ? 'bg-white text-slate-900 shadow-crh-pill'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -961,7 +961,7 @@ export function ProductsView({
                 onClick={() => setSelectedGroup('ALL')}
                 className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
                   selectedGroup === 'ALL'
-                    ? 'bg-obsidian-900 text-teal-300 shadow-xs'
+                    ? 'bg-slate-900 text-white shadow-xs'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
                 }`}
               >
@@ -974,7 +974,7 @@ export function ProductsView({
                   onClick={() => setSelectedGroup(selectedGroup === group ? 'ALL' : group)}
                   className={`shrink-0 px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
                     selectedGroup === group
-                      ? 'bg-teal-600 text-white shadow-xs'
+                      ? 'bg-coral-500 text-white shadow-xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
                   }`}
                 >
@@ -1003,7 +1003,7 @@ export function ProductsView({
                 aria-pressed={onlyWithVariants}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
                   onlyWithVariants
-                    ? 'bg-teal-50 border-teal-300 text-teal-800'
+                    ? 'bg-cerulean-50 border-cerulean-300 text-cerulean-700'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
@@ -1015,7 +1015,7 @@ export function ProductsView({
                 aria-label="Lọc theo trạng thái vòng đời"
                 value={selectedState}
                 onChange={(e) => setSelectedState(e.target.value)}
-                className="max-w-[155px] truncate rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 focus:outline-none focus:border-teal-600"
+                className="max-w-[155px] truncate rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 focus:outline-none focus:border-coral-500"
               >
                 <option value="ALL">Mọi giai đoạn</option>
                 {Object.entries(WORKFLOW_STATE_LABELS).map(([k, v]) => (
@@ -1092,7 +1092,7 @@ export function ProductsView({
       {/* Empty States */}
       {products.length === 0 ? (
         <div className="crh-card p-12 text-center space-y-3.5">
-          <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
             <ShoppingBag className="w-7 h-7" />
           </div>
           <h3 className="text-base font-bold text-slate-900">
@@ -1131,7 +1131,7 @@ export function ProductsView({
               <section
                 key={summary.id}
                 aria-label={`Danh mục sản phẩm của ${summary.name}`}
-                className={`crh-card overflow-hidden ${summary.isOwnStore ? 'border-teal-400/80' : ''}`}
+                className={`crh-card overflow-hidden ${summary.isOwnStore ? 'border-coral-300' : ''}`}
               >
                 <div className="px-4 py-3.5 bg-slate-50/90 border-b border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="flex items-start sm:items-center gap-2.5 min-w-0">
@@ -1155,12 +1155,12 @@ export function ProductsView({
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-sm font-extrabold text-slate-900 truncate">{summary.name}</h3>
                         {summary.isOwnStore && (
-                          <span className="px-1.5 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-coral-500 text-white text-[10px] font-bold">
                             CÔNG TY
                           </span>
                         )}
                         {summary.niche && (
-                          <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200/70 text-[10px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-md bg-cerulean-50 text-cerulean-700 border border-cerulean-200/70 text-[10px] font-semibold">
                             {summary.niche}
                           </span>
                         )}
@@ -1169,7 +1169,7 @@ export function ProductsView({
                             href={summary.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-mono text-teal-700 hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-mono text-coral-600 hover:underline"
                           >
                             {summary.domain} <ExternalLink className="w-3 h-3" aria-hidden />
                           </a>
@@ -1213,7 +1213,7 @@ export function ProductsView({
                           setSelectedStore(summary.id);
                           setViewMode('grid');
                         }}
-                        className="crh-btn-secondary px-3 py-1.5 text-xs bg-white text-teal-800 border-teal-200 hover:bg-teal-50"
+                        className="crh-btn-coral-soft px-3 py-1.5 text-xs"
                       >
                         Chỉ xem store này →
                       </button>
@@ -1307,7 +1307,7 @@ export function ProductsView({
                       key={product.id}
                       onClick={() => openInspector(product)}
                       className={`cursor-pointer transition-colors align-middle ${
-                        isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-50/90'
+                        isSelected ? 'bg-coral-50/70' : 'hover:bg-slate-50/90'
                       }`}
                     >
                       <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
@@ -1316,7 +1316,7 @@ export function ProductsView({
                           checked={isChecked}
                           onChange={() => toggleCompare(product.id)}
                           aria-label={`Chọn ${product.title} để so sánh`}
-                          className="accent-teal-600 rounded cursor-pointer"
+                          className="accent-coral-500 rounded cursor-pointer"
                         />
                       </td>
                       <td className="p-2.5">
@@ -1334,7 +1334,7 @@ export function ProductsView({
                         )}
                       </td>
                       <td className="p-3 max-w-sm">
-                        <div className="font-bold text-slate-900 hover:text-teal-700 line-clamp-1">
+                        <div className="font-bold text-slate-900 hover:text-coral-600 line-clamp-1">
                           {product.title}
                         </div>
                         <a
@@ -1342,7 +1342,7 @@ export function ProductsView({
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(e) => e.stopPropagation()}
-                          className="text-[11px] text-slate-400 hover:text-teal-600 inline-flex items-center gap-1 mt-0.5"
+                          className="text-[11px] text-slate-400 hover:text-coral-600 inline-flex items-center gap-1 mt-0.5"
                         >
                           mở trang gốc <ExternalLink className="w-2.5 h-2.5" />
                         </a>
@@ -1429,9 +1429,9 @@ export function ProductsView({
 
       {/* Floating Compare Action Bar when products are checked */}
       {compareIds.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-obsidian-900 text-white border border-teal-400/35 shadow-crh-obsidian">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-coral-500/40 shadow-crh-pop">
           <span className="text-xs font-semibold">
-            Đã chọn <strong className="font-mono text-teal-300">{compareIds.length}/4</strong> sản phẩm
+            Đã chọn <strong className="font-mono text-coral-300">{compareIds.length}/4</strong> sản phẩm
           </span>
           {onCompareProducts && (
             <button
@@ -1461,7 +1461,7 @@ export function ProductsView({
         subtitle={
           detailProduct && (
             <div className="flex items-center gap-2 flex-wrap text-[11px]">
-              <span className="font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">
+              <span className="font-bold text-coral-700 bg-coral-50 px-2 py-0.5 rounded-md">
                 {storeName(detailProduct)}
               </span>
               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
@@ -1474,7 +1474,7 @@ export function ProductsView({
                 href={detailProduct.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-teal-700 hover:underline font-medium"
+                className="inline-flex items-center gap-1 text-coral-600 hover:underline font-medium"
               >
                 Mở trang gốc <ExternalLink className="w-3 h-3" />
               </a>
@@ -1528,7 +1528,7 @@ export function ProductsView({
                   }}
                   className="crh-btn-secondary px-3 py-2 text-xs"
                 >
-                  <Award className="w-3.5 h-3.5 text-teal-600" /> Chấm điểm
+                  <Award className="w-3.5 h-3.5 text-coral-500" /> Chấm điểm
                 </button>
                 {onLaunchExperiment && (
                   <button
@@ -1538,7 +1538,7 @@ export function ProductsView({
                       setDetailProduct(null);
                       onLaunchExperiment(p);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-obsidian-900 hover:bg-slate-800 text-teal-300 text-xs font-bold transition-colors"
+                    className="crh-btn-coral-soft px-3 py-2 text-xs"
                   >
                     <FlaskConical className="w-3.5 h-3.5" /> Test Ads
                   </button>
@@ -1549,7 +1549,7 @@ export function ProductsView({
             {detailMessage && (
               <div
                 role="status"
-                className="rounded-xl bg-teal-50 border border-teal-200 px-3.5 py-2.5 text-xs font-semibold text-teal-800"
+                className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800"
               >
                 {detailMessage}
               </div>
@@ -1595,15 +1595,15 @@ export function ProductsView({
                     <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                          <TrendingUp className="w-3.5 h-3.5 text-teal-600" />
-                          Xếp hạng R &amp; Trending Rank (TR) · <span className="text-teal-700">{nicheLabel}</span>
+                          <TrendingUp className="w-3.5 h-3.5 text-coral-500" />
+                          Xếp hạng R &amp; Trending Rank (TR) · <span className="text-cerulean-700">{nicheLabel}</span>
                         </div>
                         <SignalBadge signal={rm.signal} />
                       </div>
                       <p className="text-[11px] text-slate-600 leading-snug">{rm.signalReason}</p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
                         <div className="p-2.5 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
-                          <div className="flex items-center justify-between font-bold text-teal-800">
+                          <div className="flex items-center justify-between font-bold text-cerulean-700">
                             <span>Rank bán (R)</span>
                             <span className="font-mono text-sm text-slate-900">
                               {rm.rCurrent != null ? `#${rm.rCurrent}` : '—'}
@@ -1657,7 +1657,7 @@ export function ProductsView({
                             onClick={() => setActiveImage(imgUrl)}
                             className={`w-16 h-16 shrink-0 rounded-xl overflow-hidden border-2 transition-colors ${
                               (activeImage || detailGallery[0]) === imgUrl
-                                ? 'border-teal-600'
+                                ? 'border-coral-500'
                                 : 'border-slate-200 opacity-75 hover:opacity-100'
                             }`}
                           >
@@ -1687,7 +1687,7 @@ export function ProductsView({
                           }
                           className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
                             active
-                              ? 'bg-obsidian-900 text-teal-300 border-obsidian-800'
+                              ? 'bg-coral-500 text-white border-coral-500'
                               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
@@ -1710,7 +1710,7 @@ export function ProductsView({
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
                     <dt className="text-[11px] text-slate-500">Độ đầy đủ hồ sơ</dt>
-                    <dd className="font-mono font-bold text-teal-700 mt-0.5">{detailProduct.completenessScore}%</dd>
+                    <dd className="font-mono font-bold text-coral-600 mt-0.5">{detailProduct.completenessScore}%</dd>
                   </div>
                 </dl>
 
@@ -1805,7 +1805,7 @@ export function ProductsView({
 
                 <div className="space-y-2">
                   <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-teal-600" />
+                    <History className="w-3.5 h-3.5 text-coral-500" />
                     Các lần ghi nhận giá
                   </h4>
                   {(detailProduct.observations || []).length === 0 ? (
@@ -1828,7 +1828,7 @@ export function ProductsView({
                                 )}
                               </span>
                               {obs.salesRank != null && (
-                                <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 text-[10px]">
+                                <span className="px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700 text-[10px]">
                                   R#{obs.salesRank}
                                 </span>
                               )}
@@ -1944,7 +1944,7 @@ export function ProductsView({
                   {/* Direct External Ad Library Links for THIS product */}
                   <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
                     <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                      <Megaphone className="w-4 h-4 text-teal-600" />
+                      <Megaphone className="w-4 h-4 text-coral-500" />
                       Tra cứu nhanh Quảng cáo &amp; Xu hướng cho sản phẩm này ({mkt})
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1993,13 +1993,13 @@ export function ProductsView({
 
                   {/* Launch AI Campaign Test */}
                   {onLaunchExperiment && (
-                    <div className="p-4 rounded-2xl bg-gradient-to-r from-obsidian-900 to-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="p-4 rounded-2xl bg-coral-50/70 border border-coral-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <div className="font-bold text-teal-300 flex items-center gap-1.5">
+                        <div className="font-bold text-coral-700 flex items-center gap-1.5">
                           <Sparkles className="w-4 h-4" />
                           Lập kế hoạch chạy Ads cho sản phẩm này
                         </div>
-                        <p className="text-[11px] text-slate-300 mt-0.5">
+                        <p className="text-[11px] text-slate-600 mt-0.5">
                           Tự động sinh 3 Hook 3 giây đầu, ngân sách test, CPA mục tiêu và luật cắt lỗ/scale từ giá &amp; Unit Economics.
                         </p>
                       </div>
@@ -2028,7 +2028,7 @@ export function ProductsView({
                             setDetailProduct(null);
                             onOpenAds();
                           }}
-                          className="text-teal-700 font-semibold hover:underline"
+                          className="text-coral-600 font-semibold hover:underline"
                         >
                           Mở trung tâm Ads →
                         </button>
@@ -2044,7 +2044,7 @@ export function ProductsView({
                           <li key={ad.id} className="p-3 rounded-xl border border-slate-200 bg-white space-y-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold text-slate-900">{ad.advertiserName} · {ad.platform.toUpperCase()}</span>
-                              <a href={ad.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-teal-700 font-semibold hover:underline">
+                              <a href={ad.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-coral-600 font-semibold hover:underline">
                                 Nguồn ↗
                               </a>
                             </div>

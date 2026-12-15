@@ -142,7 +142,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                     title={p.title}
                     className={`px-3 py-1 rounded-xl text-xs font-semibold transition-colors max-w-[240px] truncate ${
                       active
-                        ? 'bg-obsidian-900 text-teal-300 border border-obsidian-800 shadow-xs'
+                        ? 'bg-coral-500 text-white border border-coral-500 shadow-xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent'
                     }`}
                   >
@@ -168,7 +168,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
       {/* Empty State (D1) */}
       {products.length === 0 ? (
         <div className="crh-card p-12 text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
             <GitCompare className="w-7 h-7" />
           </div>
           <h3 className="text-base font-bold text-slate-900">
@@ -193,7 +193,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                     return (
                       <th key={p.id} className="p-4 font-bold text-slate-900 min-w-[220px]">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-teal-700">{p.brand || p.storeName}</span>
+                          <span className="font-semibold text-coral-600">{p.brand || p.storeName}</span>
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-200 text-slate-800 font-mono">
                             {mInfo ? `${mInfo.flag} ${mInfo.code}` : p.market}
                           </span>
@@ -258,7 +258,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                   {selectedProducts.map((p) => (
                     <td key={p.id} className="p-4 text-slate-700 space-y-1">
                       <div>{p.shippingInfo || 'Giao hàng tiêu chuẩn'}</div>
-                      <div className="text-[11px] text-teal-700 font-medium">
+                      <div className="text-[11px] text-emerald-700 font-medium">
                         {p.returnPolicy || '30 ngày đổi trả'}
                       </div>
                     </td>
@@ -294,7 +294,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                     );
                     return (
                       <td key={p.id} className="p-4">
-                        <span className="font-mono font-bold text-slate-900 bg-purple-50 text-purple-700 px-2.5 py-1 rounded-md border border-purple-200">
+                        <span className="font-mono font-bold bg-cerulean-50 text-cerulean-700 px-2.5 py-1 rounded-md border border-cerulean-200">
                           {productAds.length} mẫu quảng cáo
                         </span>
                       </td>
@@ -307,7 +307,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                   <td className="p-4 font-semibold text-slate-600 bg-slate-50/50">Độ đầy đủ hồ sơ</td>
                   {selectedProducts.map((p) => (
                     <td key={p.id} className="p-4">
-                      <span className="font-mono font-bold text-teal-700">{p.completenessScore}%</span>
+                      <span className="font-mono font-bold text-coral-600">{p.completenessScore}%</span>
                     </td>
                   ))}
                 </tr>
@@ -322,7 +322,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div>
             <h3 className="text-sm font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-teal-600" />
+              <TrendingUp className="w-4 h-4 text-coral-500" />
               Kiểm tra Xu hướng Tìm kiếm thực tế (Google Trends)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -339,13 +339,13 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
               const keyword = buildTrendsKeyword(p);
               const market = p.market || 'US';
               return (
-                <div key={p.id} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80 hover:border-teal-300/80 transition-colors flex flex-col justify-between space-y-3">
+                <div key={p.id} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/80 hover:border-coral-300/80 transition-colors flex flex-col justify-between space-y-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-900 line-clamp-1" title={keyword}>
                         {keyword}
                       </span>
-                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-obsidian-900 text-teal-300 shrink-0">
+                      <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-900 text-white shrink-0">
                         {market}
                       </span>
                     </div>
@@ -374,7 +374,7 @@ export function CompareView({ products, ads, initialSelectedIds }: CompareViewPr
                       href={generateGoogleTrendsUrl(keyword, market)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold transition"
+                      className="crh-btn-primary w-full px-3 py-1.5 text-[11px]"
                     >
                       <TrendingUp className="w-3.5 h-3.5" /> Mở Google Trends <ExternalLink className="w-3 h-3" />
                     </a>

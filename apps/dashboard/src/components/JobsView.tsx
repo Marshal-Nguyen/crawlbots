@@ -216,8 +216,8 @@ export function JobsView({
   const getJobBadge = (state: string, errorCode?: string | null) => {
     if (state === JobState.PARTIAL && errorCode === 'PAGE_LIMIT') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap bg-teal-50 text-teal-800 border-teal-200/80">
-          <span className="w-1.5 h-1.5 rounded-full bg-teal-500" aria-hidden />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap bg-cerulean-50 text-cerulean-700 border-cerulean-200/80">
+          <span className="w-1.5 h-1.5 rounded-full bg-cerulean-500" aria-hidden />
           Đã lấy đủ mẫu
         </span>
       );
@@ -244,40 +244,30 @@ export function JobsView({
 
   return (
     <div className="space-y-6">
-      {/* Unified Crawl Engine Obsidian Header */}
-      <div className="crh-obsidian-banner p-6 space-y-4">
-        <img
-          src="/images/cockpit-banner-bg.jpg"
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-80 select-none"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070b14] via-[#070b14]/88 to-transparent"
-        />
+      {/* Unified Crawl Engine Quiet Bento Header */}
+      <div className="crh-banner p-5 sm:p-6 space-y-4">
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
                 Trung tâm Crawl dữ liệu đối thủ
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-[10px] font-mono font-bold text-teal-300 uppercase tracking-wider">
+              <span className="px-2.5 py-0.5 rounded-full bg-coral-50 border border-coral-200/80 text-[10px] font-mono font-bold text-coral-600 uppercase tracking-wider">
                 Unified Engine
               </span>
             </div>
-            <p className="text-xs text-slate-300/90 mt-1.5 max-w-2xl leading-relaxed">
+            <p className="text-xs text-slate-500 mt-1.5 max-w-2xl leading-relaxed">
               Thu thập giá, giá gốc, biến thể và ảnh từ Shopify JSON, Sitemap đa nền tảng (.xml / .xml.gz) và HTML có cấu trúc. Tôn trọng robots.txt &amp; giãn cách tự thích ứng.
             </p>
           </div>
           <div
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border shrink-0 backdrop-blur-sm ${
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold border shrink-0 ${
               collectorReady
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                : 'bg-amber-500/15 text-amber-200 border-amber-400/30'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                : 'bg-amber-50 text-amber-800 border-amber-200/80'
             }`}
           >
-            {collectorReady ? <ShieldCheck className="w-4 h-4 text-emerald-400" /> : <ShieldAlert className="w-4 h-4 text-amber-400" />}
+            {collectorReady ? <ShieldCheck className="w-4 h-4 text-emerald-600" /> : <ShieldAlert className="w-4 h-4 text-amber-600" />}
             <span>
               {!settings ? 'Đang kiểm tra...' : !settings.enabled ? 'Collector đang tắt' : workerHealth?.online ? 'Collector sẵn sàng' : 'Worker chưa chạy'}
             </span>
@@ -285,20 +275,20 @@ export function JobsView({
         </div>
 
         {/* Built-in Engine Capability Chips */}
-        <div className="relative z-10 flex flex-wrap items-center gap-2 pt-3.5 border-t border-white/10 text-[11px]">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-slate-200 font-medium">
-            <Cpu className="w-3.5 h-3.5 text-teal-400" aria-hidden />
+        <div className="relative z-10 flex flex-wrap items-center gap-2 pt-3.5 border-t border-slate-200/70 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+            <Cpu className="w-3.5 h-3.5 text-coral-500" aria-hidden />
             Shopify JSON + Sitemap Đa nền tảng
           </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-slate-200 font-medium">
-            <ShieldCheck className="w-3.5 h-3.5 text-teal-400" aria-hidden />
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden />
             robots.txt RFC 9309 · SSRF Pin IP · .xml.gz
           </span>
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
               settings?.jsRenderFallbackEnabled
-                ? 'bg-teal-500/20 border-teal-400/30 text-teal-200'
-                : 'bg-white/[0.04] border-white/10 text-slate-400'
+                ? 'bg-cerulean-50 border-cerulean-200 text-cerulean-700'
+                : 'bg-slate-50 border-slate-200/80 text-slate-500'
             }`}
           >
             Playwright JS Fallback: {settings?.jsRenderFallbackEnabled ? 'Đang bật (Nội bộ)' : 'Tắt (HTML nhanh)'}
@@ -321,24 +311,24 @@ export function JobsView({
         const processed = stats.total - stats.active;
         const pct = Math.min(100, Math.round((processed / stats.total) * 100));
         return (
-          <div className="crh-card p-4 sm:p-5 space-y-2.5 border-teal-500/35">
+          <div className="crh-card p-4 sm:p-5 space-y-2.5 border-coral-300/80">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <span className="relative flex h-2.5 w-2.5" aria-hidden>
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-teal-400 crh-pulse-ring" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-teal-600" />
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-coral-400 crh-pulse-ring" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-coral-500" />
                 </span>
                 Đang crawl toàn bộ danh mục…
               </div>
               <div className="font-mono text-[11px] font-bold text-slate-700 tabular-nums">
                 {processed.toLocaleString('en-US')} / {stats.total.toLocaleString('en-US')} job ({pct}%) ·{' '}
                 <span className="text-emerald-700">{stats.succeeded.toLocaleString('en-US')} xong</span> ·{' '}
-                <span className="text-sky-700">{stats.active.toLocaleString('en-US')} còn lại</span>
+                <span className="text-cerulean-600">{stats.active.toLocaleString('en-US')} còn lại</span>
               </div>
             </div>
             <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-[width] duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-coral-500 to-amber-400 transition-[width] duration-300"
                 style={{ width: `${Math.max(2, pct)}%` }}
               />
             </div>
@@ -361,8 +351,8 @@ export function JobsView({
               key={kpi.key}
               type="button"
               onClick={() => setStatusFilter(kpi.key)}
-              className={`text-left p-4 rounded-2xl border bg-white transition shadow-sm hover:shadow ${
-                active ? 'border-teal-500 ring-2 ring-teal-500/15' : 'border-slate-200/90 hover:border-slate-300'
+              className={`crh-card-interactive text-left p-4 transition ${
+                active ? 'border-coral-500 ring-2 ring-coral-500/15' : ''
               }`}
             >
               <div className="flex items-center justify-between">
@@ -396,7 +386,7 @@ export function JobsView({
                   onClick={() => setKind('product_scrape')}
                   className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-semibold transition ${
                     kind === 'product_scrape'
-                      ? 'bg-teal-50 border-teal-500 text-teal-900'
+                      ? 'bg-coral-50 border-coral-400 text-coral-700'
                       : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -407,7 +397,7 @@ export function JobsView({
                   onClick={() => setKind('store_check')}
                   className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border text-xs font-semibold transition ${
                     kind === 'store_check'
-                      ? 'bg-teal-50 border-teal-500 text-teal-900'
+                      ? 'bg-coral-50 border-coral-400 text-coral-700'
                       : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
@@ -418,7 +408,7 @@ export function JobsView({
                 id="job-kind-select"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as any)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                className="crh-select w-full px-3 py-2"
               >
                 <option value="product_scrape">Một trang sản phẩm (mọi nền tảng)</option>
                 <option value="store_check">Toàn bộ sản phẩm của store (Shopify / Sitemap)</option>
@@ -436,7 +426,7 @@ export function JobsView({
                 placeholder={kind === 'store_check' ? 'https://store-doi-thu.com' : 'https://store-doi-thu.com/products/ten-san-pham'}
                 value={targetUrl}
                 onChange={(e) => setTargetUrl(e.target.value)}
-                className="mt-1 w-full px-3 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 font-mono text-[11px]"
+                className="mt-1 crh-input w-full px-3 py-2.5 font-mono text-[11px]"
               />
               {parsedInputHost && (
                 <div className={`mt-1.5 text-[11px] flex items-center gap-1.5 ${inputHostAllowed ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -467,7 +457,7 @@ export function JobsView({
                 id="job-market-select"
                 value={market}
                 onChange={(e) => setMarket(e.target.value)}
-                className="mt-1 w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                className="mt-1 crh-select w-full px-3 py-2"
               >
                 {SUPPORTED_MARKETS.map((m) => (
                   <option key={m.code} value={m.code}>
@@ -486,7 +476,7 @@ export function JobsView({
             <button
               type="submit"
               disabled={submitting || settings?.enabled === false}
-              className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-bold flex items-center justify-center gap-1.5 transition shadow-sm shadow-teal-600/20"
+              className="crh-btn-primary w-full py-2.5 text-xs"
             >
               <Plus className="w-4 h-4" />
               {submitting ? 'Đang kiểm tra...' : 'Bắt đầu crawl'}
@@ -498,7 +488,7 @@ export function JobsView({
           <div className="space-y-3.5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Globe2 className="w-4 h-4 text-teal-600" />
+                <Globe2 className="w-4 h-4 text-coral-500" />
                 Tên miền được phép crawl ({allowed.length})
               </h3>
               <span className="text-[11px] font-mono text-slate-400">Allowlist chặt</span>
@@ -523,16 +513,16 @@ export function JobsView({
               {settings?.managedHosts.map((h) => (
                 <span
                   key={h}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 font-mono text-[11px] text-teal-900"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cerulean-50 border border-cerulean-200 font-mono text-[11px] text-cerulean-800"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-500" aria-hidden />
+                  <span className="w-1.5 h-1.5 rounded-full bg-cerulean-500" aria-hidden />
                   {h}
                   {isAdmin && (
                     <button
                       type="button"
                       aria-label={`Bỏ ${h}`}
                       onClick={() => saveHosts(settings.managedHosts.filter((x) => x !== h))}
-                      className="text-teal-700 hover:text-rose-600 transition"
+                      className="text-cerulean-600 hover:text-rose-600 transition"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -551,7 +541,7 @@ export function JobsView({
                   value={newHost}
                   onChange={(e) => setNewHost(e.target.value)}
                   placeholder="store-doi-thu.com"
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                  className="crh-input flex-1 px-3 py-2 font-mono text-[11px]"
                 />
                 <button
                   type="submit"
@@ -577,7 +567,7 @@ export function JobsView({
               {workerHealth?.lastSeenAt ? new Date(workerHealth.lastSeenAt).toLocaleString('vi-VN') : '—'}
             </span>
             {settings && settings.autoRecrawlHours > 0 && (
-              <span className="font-mono text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-100">
+              <span className="font-mono text-cerulean-700 bg-cerulean-50 px-2 py-0.5 rounded-md border border-cerulean-200/70">
                 Tự crawl lại: mỗi {settings.autoRecrawlHours}h
               </span>
             )}
@@ -617,11 +607,11 @@ export function JobsView({
                 placeholder="Tìm domain / URL..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/30 w-44 sm:w-56"
+                className="crh-input pl-8 pr-3 py-1.5 text-xs w-44 sm:w-56"
               />
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px]">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
               {(
                 [
                   ['all', 'Tất cả'],
@@ -638,8 +628,8 @@ export function JobsView({
                     setStatusFilter(key);
                     setVisibleJobsCount(50);
                   }}
-                  className={`px-2 py-1 rounded-md font-semibold transition ${
-                    statusFilter === key ? 'bg-teal-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition ${
+                    statusFilter === key ? 'bg-white text-slate-900 shadow-crh-pill' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {label}
@@ -650,7 +640,7 @@ export function JobsView({
         </div>
 
         {bulkStatusMsg && (
-          <div role="status" className="px-5 py-2.5 bg-teal-50 border-b border-teal-200 text-xs font-semibold text-teal-800">
+          <div role="status" className="px-5 py-2.5 bg-emerald-50 border-b border-emerald-200 text-xs font-semibold text-emerald-800">
             {bulkStatusMsg}
           </div>
         )}
@@ -670,7 +660,7 @@ export function JobsView({
                 setStatusFilter('all');
                 setSearchQuery('');
               }}
-              className="text-teal-700 font-semibold underline"
+              className="text-coral-600 font-semibold underline"
             >
               Xem tất cả
             </button>

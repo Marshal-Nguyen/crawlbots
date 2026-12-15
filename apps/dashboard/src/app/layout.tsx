@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
@@ -20,7 +21,8 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Commerce Research Hub — Trung tâm Nghiên cứu Thị trường & Đối thủ E-commerce',
-  description: 'Hệ thống nghiên cứu thương mại, crawl đối thủ & phân tích Unit Economics đa thị trường US, UK, Australia và EU.',
+  description:
+    'Hệ thống nghiên cứu thương mại, crawl đối thủ & phân tích Unit Economics đa thị trường US, UK, Australia và EU.',
   icons: {
     icon: [
       { url: '/icon.svg', type: 'image/svg+xml' },
@@ -30,14 +32,20 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+const themeInitScript = `(function(){try{var t=localStorage.getItem('crh-theme');if(t==='dark'||t==='light'){document.documentElement.dataset.theme=t;}}catch(e){}})();`;
+
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (await headers()).get('x-nonce') || undefined;
   return (
-    <html lang="vi" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-[var(--crh-canvas)] font-sans text-slate-900 antialiased selection:bg-teal-500/20 selection:text-teal-950">
+    <html lang="vi" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      <head>
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-screen bg-[var(--crh-canvas)] font-sans text-[var(--crh-ink)] antialiased selection:bg-coral-500/15 selection:text-coral-900">
         {children}
       </body>
     </html>

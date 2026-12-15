@@ -322,12 +322,12 @@ export function OpportunityView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
-              <Award className="w-4 h-4 text-teal-600" aria-hidden />
+              <Award className="w-4 h-4 text-coral-500" aria-hidden />
               Chấm điểm chọn kèo — Có nên làm sản phẩm này không?
             </h1>
             <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
               Chọn nhanh mức <strong className="text-slate-700">1 → 5</strong> cho 6 tiêu chí (hoặc bấm{' '}
-              <strong className="text-teal-700">Gợi ý nhanh từ dữ liệu crawl</strong>) để quyết định ngay:{' '}
+              <strong className="text-coral-600">Gợi ý nhanh từ dữ liệu crawl</strong>) để quyết định ngay:{' '}
               <strong className="text-emerald-700">Làm ngay</strong>,{' '}
               <strong className="text-amber-700">Test nhỏ</strong> hay{' '}
               <strong className="text-rose-700">Bỏ qua</strong>.
@@ -344,7 +344,7 @@ export function OpportunityView({
                   onChange={(e) => setProductQuery(e.target.value)}
                   placeholder="Tìm nhanh sản phẩm..."
                   aria-label="Tìm nhanh sản phẩm để chấm điểm"
-                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                  className="crh-input pl-8 pr-3 py-1.5 text-xs w-full sm:w-44"
                 />
               </div>
               <select
@@ -381,7 +381,7 @@ export function OpportunityView({
                 </span>
               )}
               {(currentProduct.salesRank != null || currentProduct.trendingRank != null) && (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 font-semibold">
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-cerulean-50 border border-cerulean-200 text-cerulean-700 font-semibold">
                   R: {currentProduct.salesRank != null ? `#${currentProduct.salesRank}` : '—'} · TR:{' '}
                   {currentProduct.trendingRank != null ? `#${currentProduct.trendingRank}` : '—'}
                 </span>
@@ -405,8 +405,8 @@ export function OpportunityView({
         )}
 
         {autoSuggestNote && (
-          <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 text-xs text-teal-900 flex items-start gap-2">
-            <Sparkles className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" aria-hidden />
+          <div className="p-3 rounded-xl bg-coral-50/70 border border-coral-200 text-xs text-slate-800 flex items-start gap-2">
+            <Sparkles className="w-4 h-4 text-coral-500 shrink-0 mt-0.5" aria-hidden />
             <span>{autoSuggestNote}</span>
           </div>
         )}
@@ -428,7 +428,7 @@ export function OpportunityView({
               <button
                 type="button"
                 onClick={() => setShowWeightCustomizer((v) => !v)}
-                className="inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 font-semibold"
+                className="inline-flex items-center gap-1 text-slate-600 hover:text-coral-600 font-semibold"
               >
                 <Scale className="w-3.5 h-3.5" aria-hidden />
                 Trọng số %
@@ -465,7 +465,7 @@ export function OpportunityView({
                 <button
                   type="button"
                   onClick={handleResetWeights}
-                  className="text-[11px] text-teal-700 hover:underline font-semibold"
+                  className="text-[11px] text-coral-600 hover:underline font-semibold"
                 >
                   Mặc định (20 / 25 / 20 / 15 / 10 / 10)
                 </button>
@@ -508,7 +508,7 @@ export function OpportunityView({
                   key={item.key}
                   className={`p-4 rounded-xl border transition-colors space-y-2.5 ${
                     currentVal !== null
-                      ? 'bg-white border-teal-200/80'
+                      ? 'bg-white border-coral-200/80'
                       : 'bg-slate-50/70 border-slate-200/80'
                   }`}
                 >
@@ -542,12 +542,12 @@ export function OpportunityView({
                             handleScoreChange(item.key, Math.max(0, Math.min(5, Math.round(n * 2) / 2)));
                           }
                         }}
-                        className="w-16 px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-center font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-teal-500"
+                        className="w-16 px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-center font-mono text-xs font-bold text-slate-800 focus:outline-none focus:border-coral-500"
                       />
                       <span
                         className={`font-mono text-xs font-bold shrink-0 px-2 py-0.5 rounded-md ${
                           currentVal !== null
-                            ? 'bg-teal-50 text-teal-800 border border-teal-200/80'
+                            ? 'bg-coral-50 text-coral-700 border border-coral-200/80'
                             : 'bg-slate-100 text-slate-400'
                         }`}
                       >
@@ -567,14 +567,14 @@ export function OpportunityView({
                           onClick={() => handleScoreChange(item.key, lvl.value)}
                           className={`py-2 px-1 rounded-xl border text-center transition ${
                             active
-                              ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                              : 'bg-white hover:bg-teal-50/60 border-slate-200 text-slate-700 hover:border-teal-300'
+                              ? 'bg-coral-500 text-white border-coral-500 shadow-crh-pill'
+                              : 'bg-white hover:bg-coral-50/60 border-slate-200 text-slate-700 hover:border-coral-300'
                           }`}
                         >
                           <div className="font-mono text-sm font-extrabold leading-none">{lvl.label}</div>
                           <div
                             className={`text-[10px] mt-1 font-medium leading-none ${
-                              active ? 'text-teal-100' : 'text-slate-500'
+                              active ? 'text-coral-100' : 'text-slate-500'
                             }`}
                           >
                             {lvl.caption}
@@ -598,7 +598,7 @@ export function OpportunityView({
             <button
               type="button"
               onClick={() => setShowEvidenceBox((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-teal-700"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-coral-600"
             >
               {showEvidenceBox ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               Ghi chú căn cứ &amp; link bằng chứng (tùy chọn)
@@ -649,27 +649,52 @@ export function OpportunityView({
             {/* Clean Progress Bar */}
             <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-400 transition-[width] duration-200"
+                className="h-full rounded-full bg-gradient-to-r from-coral-500 to-emerald-500 transition-[width] duration-200"
                 style={{ width: `${Math.round((scoredCount / 6) * 100)}%` }}
               />
             </div>
 
-            {result.isComplete && result.score !== null ? (
+            {result.isComplete && result.score !== null ? (() => {
+              const pct = Math.max(0, Math.min(100, (result.score / 5) * 100));
+              const r = 42;
+              const circ = 2 * Math.PI * r;
+              const strokeHex = result.score >= 4 ? '#159B69' : result.score >= 3 ? '#D9941A' : '#E24D2E';
+              return (
               <div
-                className={`text-center p-5 rounded-2xl border space-y-2 ${
+                className={`text-center p-5 rounded-2xl border space-y-2.5 ${
                   result.score >= 4
-                    ? 'bg-emerald-50/70 border-emerald-200'
+                    ? 'bg-emerald-50/60 border-emerald-200'
                     : result.score >= 3
-                      ? 'bg-amber-50/70 border-amber-200'
-                      : 'bg-rose-50/70 border-rose-200'
+                      ? 'bg-amber-50/60 border-amber-200'
+                      : 'bg-rose-50/60 border-rose-200'
                 }`}
               >
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                   Tổng điểm cơ hội
                 </div>
-                <div className="text-4xl font-extrabold font-mono text-slate-900 tabular-nums">
-                  {result.score}
-                  <span className="text-sm font-normal text-slate-500 ml-1">/ 5.0</span>
+                {/* Dribbble-style Circular Radial Score Gauge */}
+                <div className="relative w-28 h-28 mx-auto flex items-center justify-center">
+                  <svg width="112" height="112" viewBox="0 0 112 112" className="-rotate-90" aria-hidden="true">
+                    <circle cx="56" cy="56" r={r} fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="9" />
+                    <circle
+                      cx="56"
+                      cy="56"
+                      r={r}
+                      fill="none"
+                      stroke={strokeHex}
+                      strokeWidth="9"
+                      strokeLinecap="round"
+                      strokeDasharray={circ}
+                      strokeDashoffset={circ * (1 - pct / 100)}
+                      className="transition-[stroke-dashoffset] duration-300"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums leading-none">
+                      {result.score}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500 mt-0.5">/ 5.0</span>
+                  </div>
                 </div>
                 <div
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
@@ -677,7 +702,7 @@ export function OpportunityView({
                       ? 'bg-emerald-600 text-white'
                       : result.score >= 3
                         ? 'bg-amber-500 text-white'
-                        : 'bg-rose-600 text-white'
+                        : 'bg-coral-500 text-white'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden />
@@ -695,13 +720,14 @@ export function OpportunityView({
                       : 'Kèo yếu: rủi ro cao hoặc biên mỏng, nên ưu tiên sản phẩm khác trong Radar.'}
                 </p>
               </div>
-            ) : (
+              );
+            })() : (
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
                 <p className="font-semibold text-slate-800">
                   Chọn đủ 6 tiêu chí để ra kết luận (còn {6 - scoredCount} mục)
                 </p>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Mẹo nhanh: bấm nút <strong className="text-teal-700">Gợi ý nhanh từ dữ liệu crawl</strong> ở trên để hệ thống điền sẵn điểm tham khảo, sau đó bạn chỉ cần bấm sửa lại ý mình.
+                  Mẹo nhanh: bấm nút <strong className="text-coral-600">Gợi ý nhanh từ dữ liệu crawl</strong> ở trên để hệ thống điền sẵn điểm tham khảo, sau đó bạn chỉ cần bấm sửa lại ý mình.
                 </p>
               </div>
             )}
@@ -741,14 +767,14 @@ export function OpportunityView({
           {scorecard?.history && scorecard.history.length > 0 && (
             <div className="crh-card p-5 space-y-3">
               <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5 text-teal-600" aria-hidden />
+                <History className="w-3.5 h-3.5 text-coral-500" aria-hidden />
                 Lịch sử chấm điểm ({scorecard.history.length} lần)
               </h3>
               <div className="space-y-2 max-h-44 overflow-y-auto">
                 {scorecard.history.map((ver) => (
                   <div key={ver.version} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] space-y-0.5">
                     <div className="flex items-center justify-between font-semibold">
-                      <span className="text-teal-800">Lần v{ver.version}</span>
+                      <span className="text-coral-600">Lần v{ver.version}</span>
                       <span className="font-mono text-slate-900">
                         {ver.result.score !== null ? `${ver.result.score}/5.0` : 'Chưa đủ 6 mục'}
                       </span>
@@ -797,7 +823,7 @@ export function OpportunityView({
                         className="flex items-start gap-2 p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition text-xs"
                       >
                         {isChecked ? (
-                          <CheckSquare className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                          <CheckSquare className="w-4 h-4 text-coral-500 shrink-0 mt-0.5" />
                         ) : (
                           <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                         )}

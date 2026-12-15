@@ -2,7 +2,10 @@
 
 import React, { useRef } from 'react';
 
-/** Sub-pages of a navigation section, following the WAI-ARIA tabs pattern (arrow keys, Home/End). */
+/**
+ * Folder-style quiet segmented tabs following the WAI-ARIA tabs pattern (arrow keys, Home/End).
+ * Matches the recessed cool-gray strip with pure white elevated active pill.
+ */
 export function SectionTabs({
   label,
   tabs,
@@ -24,7 +27,7 @@ export function SectionTabs({
     <div
       role="tablist"
       aria-label={label}
-      className="inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-slate-200/65 p-1 mb-6 border border-slate-200/90 shadow-inner"
+      className="inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-[var(--crh-surface-subtle)] p-1 mb-5 border border-[var(--crh-border)]"
     >
       {tabs.map((tab, i) => {
         const selected = tab.id === active;
@@ -54,10 +57,10 @@ export function SectionTabs({
                 move(tabs.length - 1);
               }
             }}
-            className={`shrink-0 px-4 py-1.5 rounded-xl text-xs sm:text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 ${
+            className={`shrink-0 px-4 py-1.5 rounded-xl text-xs sm:text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 ${
               selected
-                ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-900/5'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] font-semibold shadow-crh-pill'
+                : 'text-[var(--crh-ink-secondary)] hover:text-[var(--crh-ink)]'
             }`}
           >
             {tab.label}

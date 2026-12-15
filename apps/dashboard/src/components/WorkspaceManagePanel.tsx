@@ -352,7 +352,7 @@ export function WorkspaceManagePanel({
     <section aria-labelledby="workspace-manage-title" className="crh-card p-5 sm:p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center shrink-0">
             <Layers className="w-5 h-5" aria-hidden />
           </div>
           <div>
@@ -368,7 +368,7 @@ export function WorkspaceManagePanel({
           <span>{marketInfo?.flag || '🌐'}</span>
           <span className="font-semibold text-slate-200">{workspace.targetMarket}</span>
           <span className="text-slate-600">·</span>
-          <span className="font-bold text-teal-300">{workspace.reportingCurrency}</span>
+          <span className="font-bold text-coral-300">{workspace.reportingCurrency}</span>
         </div>
       </div>
 
@@ -432,7 +432,7 @@ export function WorkspaceManagePanel({
                   onClick={() => onNavigateTab('reports')}
                   className="crh-btn-secondary px-3.5 py-2 text-xs bg-white"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-teal-700" aria-hidden />
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-coral-600" aria-hidden />
                   Xuất Excel trước
                 </button>
               )}
@@ -640,7 +640,7 @@ export function WorkspaceDeleteModal({
                 onClose();
                 onNavigateToExport();
               }}
-              className="inline-flex items-center gap-1 font-bold text-teal-700 hover:text-teal-800 shrink-0"
+              className="inline-flex items-center gap-1 font-bold text-coral-600 hover:text-coral-700 shrink-0"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden />
               Xuất Excel

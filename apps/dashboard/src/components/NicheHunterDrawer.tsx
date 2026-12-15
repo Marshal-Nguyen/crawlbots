@@ -64,7 +64,7 @@ const PLATFORM_LABELS: Record<TrendSourcePlatform, { label: string; badgeClass: 
   shopify_d2c: { label: 'Shopify / D2C', badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-200' },
   amazon: { label: 'Amazon', badgeClass: 'bg-amber-100 text-amber-900 border-amber-200' },
   google_shopping: { label: 'Shopping', badgeClass: 'bg-sky-100 text-sky-900 border-sky-200' },
-  tiktok: { label: 'TikTok', badgeClass: 'bg-slate-900 text-teal-300 border-slate-700' },
+  tiktok: { label: 'TikTok', badgeClass: 'bg-slate-900 text-white border-slate-700' },
 };
 
 function formatProductPrice(amount: number | null, currency: string): string {
@@ -362,7 +362,7 @@ export function NicheHunterDrawer({
                     setKeywordsText(ex.keywords);
                     setDiscovery(null);
                   }}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-800 text-[11px] font-semibold text-slate-700 transition-colors"
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-coral-50 hover:border-coral-300 hover:text-coral-700 text-[11px] font-semibold text-slate-700 transition-colors"
                 >
                   {ex.name}
                 </button>
@@ -425,7 +425,7 @@ export function NicheHunterDrawer({
           </div>
 
           <details className="group">
-            <summary className="cursor-pointer font-semibold text-slate-700 hover:text-teal-700 select-none text-[11px]">
+            <summary className="cursor-pointer font-semibold text-slate-700 hover:text-coral-600 select-none text-[11px]">
               + Dán thêm danh sách URL Store đối thủ đã biết (tùy chọn)
             </summary>
             <div className="mt-2">
@@ -447,7 +447,7 @@ export function NicheHunterDrawer({
                   type="checkbox"
                   checked={scanTrendProducts}
                   onChange={(e) => setScanTrendProducts(e.target.checked)}
-                  className="accent-teal-600 rounded"
+                  className="accent-coral-500 rounded"
                 />
                 <span>Săn SP Trend đa sàn (Etsy · D2C · Amazon · TikTok)</span>
               </label>
@@ -457,7 +457,7 @@ export function NicheHunterDrawer({
                   type="checkbox"
                   checked={scanMetaAds}
                   onChange={(e) => setScanMetaAds(e.target.checked)}
-                  className="accent-teal-600 rounded"
+                  className="accent-coral-500 rounded"
                 />
                 <span>Quét &amp; Gom cụm Meta Ads</span>
               </label>
@@ -469,7 +469,7 @@ export function NicheHunterDrawer({
                     onClick={() => setMatchMode('broad')}
                     className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
                       matchMode === 'broad'
-                        ? 'bg-obsidian-900 text-teal-300'
+                        ? 'bg-coral-500 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -480,7 +480,7 @@ export function NicheHunterDrawer({
                     onClick={() => setMatchMode('exact')}
                     className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
                       matchMode === 'exact'
-                        ? 'bg-obsidian-900 text-teal-300'
+                        ? 'bg-coral-500 text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -528,7 +528,7 @@ export function NicheHunterDrawer({
         {liveLinks.length > 0 && (
           <div className="p-3.5 rounded-2xl bg-white border border-slate-200/90 space-y-2">
             <div className="font-bold text-slate-900 flex items-center gap-1.5">
-              <Compass className="w-4 h-4 text-teal-600" />
+              <Compass className="w-4 h-4 text-coral-500" />
               Mở nhanh 6 nguồn gốc cho &ldquo;{activeQuery}&rdquo; ({market})
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -539,7 +539,7 @@ export function NicheHunterDrawer({
                   target="_blank"
                   rel="noopener noreferrer"
                   title={link.description}
-                  className="flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-teal-50 hover:border-teal-300 text-slate-800 hover:text-teal-900 font-semibold transition-colors"
+                  className="flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50/70 hover:bg-coral-50 hover:border-coral-300 text-slate-800 hover:text-coral-700 font-semibold transition-colors"
                 >
                   <span className="truncate">{link.label}</span>
                   <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" />
@@ -587,7 +587,7 @@ export function NicheHunterDrawer({
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                 <div className="flex items-center justify-between font-bold text-slate-800">
                   <span className="inline-flex items-center gap-1">
-                    <Globe2 className="w-3.5 h-3.5 text-teal-600" /> Store Search API
+                    <Globe2 className="w-3.5 h-3.5 text-cerulean-600" /> Store Search API
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
@@ -605,38 +605,38 @@ export function NicheHunterDrawer({
 
             {/* 1. AI & Heuristic Trend Synthesis Brief */}
             {discovery.trendBrief && (
-              <div className="p-4 rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-teal-950 text-slate-100 border border-teal-500/30 space-y-3">
+              <div className="crh-card-tonal p-4 space-y-3 border-coral-200/80">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-teal-300 flex items-center gap-1.5 text-xs">
+                  <div className="font-bold text-coral-600 flex items-center gap-1.5 text-xs">
                     <Sparkles className="w-4 h-4" />
                     Bức tranh Xu hướng &amp; Góc đánh cho &ldquo;{discovery.keyword}&rdquo; ({discovery.country})
                   </div>
                   <div className="flex items-center gap-2">
                     {discovery.trendBrief.priceSweetSpot.median !== null && (
-                      <span className="px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-teal-200 font-mono text-[10px] font-bold">
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 font-mono text-[10px] font-bold">
                         Giá Sweet-spot: {discovery.trendBrief.priceSweetSpot.min}–{discovery.trendBrief.priceSweetSpot.max}{' '}
                         {discovery.trendBrief.priceSweetSpot.currency} (Trung vị{' '}
                         {discovery.trendBrief.priceSweetSpot.median} {discovery.trendBrief.priceSweetSpot.currency})
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-slate-300">
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-mono text-slate-600">
                       {discovery.trendBrief.provider === 'local_heuristic' ? 'Heuristic Engine' : `AI · ${discovery.trendBrief.provider}`}
                     </span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
-                    <div className="font-bold text-amber-300">Phôi / Dòng sản phẩm đang nổi:</div>
-                    <ul className="space-y-1 text-slate-200 list-disc list-inside">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-slate-900">Phôi / Dòng sản phẩm đang nổi:</div>
+                    <ul className="space-y-1 text-slate-700 list-disc list-inside">
                       {discovery.trendBrief.topProductFormats.map((fmt, i) => (
                         <li key={i} className="leading-snug">{fmt}</li>
                       ))}
                     </ul>
                   </div>
-                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5">
-                    <div className="font-bold text-sky-300">Góc thông điệp / Quote chuyển đổi cao:</div>
-                    <ul className="space-y-1 text-slate-200 list-disc list-inside">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-cerulean-700">Góc thông điệp / Quote chuyển đổi cao:</div>
+                    <ul className="space-y-1 text-slate-700 list-disc list-inside">
                       {discovery.trendBrief.winningAngles.map((ang, i) => (
                         <li key={i} className="leading-snug">{ang}</li>
                       ))}
@@ -644,20 +644,20 @@ export function NicheHunterDrawer({
                   </div>
                 </div>
 
-                <div className="text-[11px] text-teal-100/90 bg-teal-500/10 border border-teal-400/20 rounded-xl px-3 py-2">
-                  <strong className="text-teal-300">Đề xuất triển khai:</strong> {discovery.trendBrief.recommendedActionVi}
+                <div className="text-[11px] text-slate-800 bg-coral-50/70 border border-coral-200/70 rounded-xl px-3 py-2">
+                  <strong className="text-coral-700">Đề xuất triển khai:</strong> {discovery.trendBrief.recommendedActionVi}
                 </div>
 
                 {discovery.sources.missingOptionalKeys && discovery.sources.missingOptionalKeys.length > 0 && (
-                  <details className="text-[11px] text-slate-300 pt-0.5">
-                    <summary className="cursor-pointer inline-flex items-center gap-1.5 text-slate-400 hover:text-teal-300 font-medium select-none">
+                  <details className="text-[11px] text-slate-600 pt-0.5">
+                    <summary className="cursor-pointer inline-flex items-center gap-1.5 text-slate-500 hover:text-coral-600 font-medium select-none">
                       <KeyRound className="w-3 h-3" />
                       Gợi ý {discovery.sources.missingOptionalKeys.length} API key tùy chọn có thể gắn thêm sau trong Cài đặt &amp; Cắm Tool
                     </summary>
-                    <ul className="mt-2 space-y-1 pl-4 list-disc text-slate-300/90">
+                    <ul className="mt-2 space-y-1 pl-4 list-disc text-slate-600">
                       {discovery.sources.missingOptionalKeys.map((mk) => (
                         <li key={mk.keyName}>
-                          <code className="text-teal-300 font-mono">{mk.keyName}</code> ({mk.label}): {mk.benefit}
+                          <code className="text-coral-600 font-mono">{mk.keyName}</code> ({mk.label}): {mk.benefit}
                         </li>
                       ))}
                     </ul>
@@ -686,8 +686,8 @@ export function NicheHunterDrawer({
                         key={bk.query}
                         className={`inline-flex items-center rounded-xl border text-[11px] overflow-hidden transition-colors ${
                           added
-                            ? 'border-teal-400 bg-teal-50 text-teal-900'
-                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-teal-300'
+                            ? 'border-coral-300 bg-coral-50 text-coral-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-coral-300'
                         }`}
                       >
                         <button
@@ -696,7 +696,7 @@ export function NicheHunterDrawer({
                           title={`${bk.intentTag} · ${bk.growthLabel} (Bấm để thêm/bỏ khỏi danh sách từ khóa ngách)`}
                           className="px-2.5 py-1 flex items-center gap-1.5 font-semibold"
                         >
-                          {added ? <Check className="w-3 h-3 text-teal-700" /> : <Plus className="w-3 h-3 text-slate-400" />}
+                          {added ? <Check className="w-3 h-3 text-coral-600" /> : <Plus className="w-3 h-3 text-slate-400" />}
                           <span>{bk.query}</span>
                           <span className="px-1.5 py-0.2 rounded bg-white/90 border border-slate-200/80 text-[10px] font-mono text-emerald-700">
                             {bk.growthLabel}
@@ -710,7 +710,7 @@ export function NicheHunterDrawer({
                             void runDiscovery(bk.query, nextKw);
                           }}
                           title={`Quét ngay sản phẩm trend theo nhánh "${bk.query}"`}
-                          className="px-2 py-1 border-l border-slate-200/80 hover:bg-teal-100 text-slate-500 hover:text-teal-800"
+                          className="px-2 py-1 border-l border-slate-200/80 hover:bg-coral-100 text-slate-500 hover:text-coral-700"
                         >
                           <Search className="w-3 h-3" />
                         </button>
@@ -743,7 +743,7 @@ export function NicheHunterDrawer({
                               : discovery.trendingProducts!.map((p) => p.id)
                           )
                         }
-                        className="text-teal-700 hover:underline font-semibold"
+                        className="text-coral-600 hover:underline font-semibold"
                       >
                         {selectedProductIds.length === discovery.trendingProducts.length ? 'Bỏ chọn hết' : 'Chọn tất cả'}
                       </button>
@@ -777,7 +777,7 @@ export function NicheHunterDrawer({
                         onClick={() => setPlatformTab(tab.id)}
                         className={`px-2.5 py-1 rounded-lg font-semibold transition-colors ${
                           platformTab === tab.id
-                            ? 'bg-slate-900 text-teal-300'
+                            ? 'bg-slate-900 text-white'
                             : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -802,7 +802,7 @@ export function NicheHunterDrawer({
                         <div className="flex items-start gap-2.5 min-w-0">
                           <span
                             className={`mt-1 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                              checked ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-slate-300'
+                              checked ? 'bg-coral-500 border-coral-500 text-white' : 'bg-white border-slate-300'
                             }`}
                           >
                             {checked && <Check className="w-3 h-3" />}
@@ -875,7 +875,7 @@ export function NicheHunterDrawer({
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(e) => e.stopPropagation()}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-teal-50 hover:border-teal-300 text-[10px] font-semibold text-slate-700 hover:text-teal-800"
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-coral-50 hover:border-coral-300 text-[10px] font-semibold text-slate-700 hover:text-coral-700"
                         >
                           Xem SP <ExternalLink className="w-2.5 h-2.5" />
                         </a>
@@ -888,13 +888,13 @@ export function NicheHunterDrawer({
 
             {/* 4. Ad Velocity & Creative Concept Clusters */}
             {discovery.adClusters && discovery.adClusters.length > 0 && (
-              <div className="rounded-2xl border border-indigo-200/90 overflow-hidden bg-white">
-                <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-200/80 flex items-center justify-between gap-2">
-                  <div className="font-bold text-indigo-950 flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-indigo-600" />
+              <div className="rounded-2xl border border-cerulean-200/90 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-cerulean-50/70 border-b border-cerulean-200/80 flex items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-cerulean-600" />
                     Cụm Tốc độ Nhân bản Quảng cáo (Ad Velocity · {discovery.adClusters.length} cụm mẫu)
                   </div>
-                  <span className="text-[10px] font-mono text-indigo-700">
+                  <span className="text-[10px] font-mono text-cerulean-700">
                     Đo sóng đa shop &amp; ads mới lên ≤7 ngày
                   </span>
                 </div>
@@ -919,7 +919,7 @@ export function NicheHunterDrawer({
                           <span className="font-bold text-slate-900 line-clamp-1">{cl.conceptTitle}</span>
                         </div>
                         <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700 font-bold">
                             {cl.totalAds} ads / {cl.uniqueAdvertisers} shop
                           </span>
                           {cl.newAds7d > 0 && (
@@ -936,7 +936,7 @@ export function NicheHunterDrawer({
                       </div>
                       <p className="text-[11px] text-slate-600">{cl.reasonVi}</p>
                       {cl.domains.length > 0 && (
-                        <div className="text-[10px] font-mono text-teal-700">
+                        <div className="text-[10px] font-mono text-cerulean-600">
                           Landing domain: {cl.domains.join(', ')}
                         </div>
                       )}
@@ -950,11 +950,11 @@ export function NicheHunterDrawer({
             <div className="rounded-2xl border border-slate-200/90 overflow-hidden bg-white">
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                 <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                  <StoreIcon className="w-4 h-4 text-teal-600" />
+                  <StoreIcon className="w-4 h-4 text-coral-500" />
                   Store Shopify / D2C đối thủ để Crawl toàn shop ({discovery.stores.length})
                 </div>
                 {discovery.stores.length > 0 && (
-                  <span className="font-mono text-[11px] text-teal-700 font-bold">
+                  <span className="font-mono text-[11px] text-coral-600 font-bold">
                     Đã chọn {selectedDomains.length}/{discovery.stores.length}
                   </span>
                 )}
@@ -976,14 +976,14 @@ export function NicheHunterDrawer({
                         key={st.domain}
                         onClick={() => toggleDomain(st.domain)}
                         className={`p-3.5 flex items-start justify-between gap-3 cursor-pointer transition-colors ${
-                          checked ? 'bg-teal-50/60' : 'hover:bg-slate-50'
+                          checked ? 'bg-coral-50/50' : 'hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
                           <span
                             className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                               checked
-                                ? 'bg-teal-600 border-teal-600 text-white'
+                                ? 'bg-coral-500 border-coral-500 text-white'
                                 : 'bg-white border-slate-300'
                             }`}
                           >
@@ -1022,7 +1022,7 @@ export function NicheHunterDrawer({
                                 </span>
                               )}
                               {st.hasBestSellersRank && (
-                                <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-bold">
+                                <span className="px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700 border border-cerulean-200 font-bold">
                                   Có R ({st.bestSellersHandle || 'best-sellers'}) ✓
                                 </span>
                               )}
@@ -1059,7 +1059,7 @@ export function NicheHunterDrawer({
                       type="checkbox"
                       checked={includeAds}
                       onChange={(e) => setIncludeAds(e.target.checked)}
-                      className="accent-teal-600"
+                      className="accent-coral-500"
                     />
                     <span>Chi tiết mẫu quảng cáo từ Meta Ad Library ({discovery.ads.length})</span>
                   </label>
@@ -1086,7 +1086,7 @@ export function NicheHunterDrawer({
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900">{ad.advertiserName}</span>
                             {landingHost && (
-                              <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200/80 font-mono text-[10px] font-semibold">
+                              <span className="px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700 border border-cerulean-200/80 font-mono text-[10px] font-semibold">
                                 {landingHost}
                               </span>
                             )}

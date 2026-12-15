@@ -202,7 +202,7 @@ export function SettingsView({
         );
       case 'manual_only':
         return (
-          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800">
+          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cerulean-50 text-cerulean-700 border border-cerulean-200/80">
             THỦ CÔNG (EXTENSION)
           </span>
         );
@@ -251,7 +251,7 @@ export function SettingsView({
               id="pluggable-tools-title"
               className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 flex items-center gap-2"
             >
-              <Plug className="w-4 h-4 text-teal-600" aria-hidden />
+              <Plug className="w-4 h-4 text-coral-500" aria-hidden />
               Cắm Tool &amp; API mở rộng trực tiếp (Không cần sửa file .env)
             </h1>
             <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
@@ -302,7 +302,7 @@ export function SettingsView({
                   {/* Card Header */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-coral-600">
                         {p.categoryLabel}
                       </div>
                       <h2 className="text-sm font-bold text-slate-900 mt-0.5">{p.name}</h2>
@@ -334,7 +334,7 @@ export function SettingsView({
                         href={p.docsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-bold text-teal-700 hover:underline shrink-0"
+                        className="inline-flex items-center gap-1 font-bold text-coral-600 hover:underline shrink-0"
                       >
                         Lấy key <ExternalLink className="w-3 h-3" aria-hidden />
                       </a>
@@ -357,7 +357,7 @@ export function SettingsView({
                             }
                             className={`px-3 py-1 rounded-lg font-semibold transition flex items-center gap-1.5 ${
                               isSelected
-                                ? 'bg-teal-600 text-white shadow-2xs'
+                                ? 'bg-coral-500 text-white shadow-2xs'
                                 : 'text-slate-600 hover:bg-slate-50'
                             }`}
                           >
@@ -395,7 +395,7 @@ export function SettingsView({
                                 htmlFor={`key-input-${keyName}`}
                                 className="font-semibold text-slate-700 flex items-center gap-1.5"
                               >
-                                <KeyRound className="w-3 h-3 text-teal-600 shrink-0" aria-hidden />
+                                <KeyRound className="w-3 h-3 text-coral-500 shrink-0" aria-hidden />
                                 {label}
                               </label>
                               {slot?.configured && (
@@ -424,7 +424,7 @@ export function SettingsView({
                                       [keyName]: e.target.value,
                                     }))
                                   }
-                                  className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                                  className="crh-input w-full pl-3 pr-9 py-2 text-xs font-mono"
                                 />
                                 <button
                                   type="button"
@@ -459,7 +459,7 @@ export function SettingsView({
                                   className="crh-btn-secondary px-2.5 py-2 text-xs shrink-0 disabled:opacity-50"
                                   title="Kiểm tra xem key có hoạt động không"
                                 >
-                                  <Zap className="w-3.5 h-3.5 text-teal-600" aria-hidden />
+                                  <Zap className="w-3.5 h-3.5 text-coral-500" aria-hidden />
                                   {isTesting ? 'Đang thử...' : 'Kiểm tra'}
                                 </button>
                               )}
@@ -519,17 +519,17 @@ export function SettingsView({
         </div>
 
         {/* Ready-to-use CSV Presets for External Spy Tools */}
-        <div className="p-4 rounded-xl bg-teal-50/50 border border-teal-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-coral-50/50 border border-coral-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-2">
-            <div className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
-              <FileSpreadsheet className="w-4 h-4 text-teal-700" aria-hidden />
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <FileSpreadsheet className="w-4 h-4 text-coral-500" aria-hidden />
               Không cần API Key? Nhập thẳng file CSV từ {TOOL_IMPORT_PRESETS.length} định dạng tool Spy phổ biến
             </div>
             <div className="flex flex-wrap gap-1.5">
               {TOOL_IMPORT_PRESETS.map((preset) => (
                 <span
                   key={preset.id}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-teal-200/80 text-[11px] font-semibold text-slate-800"
+                  className="px-2.5 py-1 rounded-lg bg-white border border-coral-200/70 text-[11px] font-semibold text-slate-800"
                 >
                   {preset.name}
                 </span>
@@ -556,7 +556,7 @@ export function SettingsView({
       <details className="group space-y-6">
         <summary className="crh-card cursor-pointer select-none px-5 py-3.5 text-xs sm:text-sm font-bold text-slate-800 hover:border-slate-300 transition-colors flex items-center justify-between">
           <span>Thông tin kỹ thuật nâng cao: ma trận nguồn dữ liệu &amp; môi trường máy chủ</span>
-          <span className="font-mono text-[11px] text-teal-700">Mở rộng ▾</span>
+          <span className="font-mono text-[11px] text-coral-600">Mở rộng ▾</span>
         </summary>
         <div className="space-y-6 mt-6">
           <div className="crh-card overflow-hidden">
@@ -619,7 +619,7 @@ export function SettingsView({
                             href={c.documentationUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-teal-600 hover:text-teal-700 font-semibold flex items-center gap-1"
+                            className="text-coral-600 hover:text-coral-700 font-semibold flex items-center gap-1"
                           >
                             Docs <ExternalLink className="w-3 h-3" />
                           </a>
@@ -637,7 +637,7 @@ export function SettingsView({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide pb-2 border-b border-slate-100 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-teal-600" />
+                <Sparkles className="w-4 h-4 text-coral-500" />
                 Tích hợp AI &amp; Đạo đức Thu thập Dữ liệu
               </h3>
               <div className="space-y-3 text-xs">
@@ -652,7 +652,7 @@ export function SettingsView({
 
             <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide pb-2 border-b border-slate-100 flex items-center gap-2">
-                <Server className="w-4 h-4 text-teal-600" />
+                <Server className="w-4 h-4 text-cerulean-600" />
                 Thông tin Kỹ thuật Môi trường Runtime
               </h3>
               <div className="space-y-2.5 text-xs">
@@ -666,7 +666,7 @@ export function SettingsView({
                 </div>
                 <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
                   <span className="text-slate-600">Cổng Web UI:</span>
-                  <span className="font-mono font-bold text-teal-700">
+                  <span className="font-mono font-bold text-coral-600">
                     {typeof window !== 'undefined' ? window.location.origin : ''}
                   </span>
                 </div>

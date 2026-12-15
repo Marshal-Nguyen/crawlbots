@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { apiErrorMessage } from '@crh/shared';
 import { LoginView, CreateWorkspaceView } from '@/components/AccessView';
 import { Header } from '@/components/Header';
@@ -55,9 +55,12 @@ import {
   FileSpreadsheet,
   Settings,
   ChevronRight,
+  ChevronDown,
   Menu,
   X,
   Flame,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 /*
@@ -66,13 +69,13 @@ import {
  * Tab ids stay identical so existing deep links (?tab=jobs, ?tab=profit-calc...) keep working.
  */
 const SECTIONS = [
-  { id: 'overview', group: 'Quy trình nghiên cứu', label: 'Bắt đầu & Tổng quan', tabs: [{ id: 'overview', label: 'Bắt đầu & Tổng quan' }] },
-  { id: 'niche-radar', group: 'Quy trình nghiên cứu', label: '1. Radar Ngách (R/TR)', tabs: [{ id: 'niche-radar', label: 'Radar Ngách & Rank (R/TR)' }] },
-  { id: 'catalog', group: 'Quy trình nghiên cứu', label: '2. Kho Sản phẩm', tabs: [{ id: 'products', label: 'Kho sản phẩm' }, { id: 'compare', label: 'So sánh chi tiết' }] },
-  { id: 'competitors', group: 'Quy trình nghiên cứu', label: '3. Đối thủ, Crawl & Ads', tabs: [{ id: 'stores', label: 'Store đối thủ' }, { id: 'jobs', label: 'Tiến trình Crawl' }, { id: 'ads', label: 'Quảng cáo' }] },
-  { id: 'analysis', group: 'Chốt kèo & Báo cáo', label: '4. Tính lời & Chấm điểm', tabs: [{ id: 'profit-calc', label: 'Tính lợi nhuận' }, { id: 'opportunity', label: 'Chấm điểm chọn kèo' }, { id: 'experiments', label: 'Thử nghiệm Ads' }] },
-  { id: 'reports', group: 'Chốt kèo & Báo cáo', label: '5. Nhập / Xuất Excel', tabs: [{ id: 'reports', label: 'Báo cáo & Nhập/Xuất' }] },
-  { id: 'settings', group: 'Hệ thống', label: 'Cài đặt & Cắm Tool', tabs: [{ id: 'settings', label: 'Cài đặt & Cắm Tool' }] },
+  { id: 'overview', group: 'Quy trình nghiên cứu', label: 'Tổng quan', tabs: [{ id: 'overview', label: 'Tổng quan' }] },
+  { id: 'niche-radar', group: 'Quy trình nghiên cứu', label: 'Radar Ngách', tabs: [{ id: 'niche-radar', label: 'Radar Ngách & Rank (R/TR)' }] },
+  { id: 'catalog', group: 'Quy trình nghiên cứu', label: 'Kho Sản phẩm', tabs: [{ id: 'products', label: 'Sản phẩm Quan sát' }, { id: 'compare', label: 'So sánh đối đầu' }] },
+  { id: 'competitors', group: 'Quy trình nghiên cứu', label: 'Đối thủ & Ads', tabs: [{ id: 'stores', label: 'Store đối thủ' }, { id: 'jobs', label: 'Tiến trình Crawl' }, { id: 'ads', label: 'Quảng cáo' }] },
+  { id: 'analysis', group: 'Chốt kèo & Báo cáo', label: 'Phân tích & Lời', tabs: [{ id: 'profit-calc', label: 'Tính lợi nhuận' }, { id: 'opportunity', label: 'Chấm điểm kèo' }, { id: 'experiments', label: 'Thử nghiệm Ads' }] },
+  { id: 'reports', group: 'Chốt kèo & Báo cáo', label: 'Báo cáo Excel', tabs: [{ id: 'reports', label: 'Báo cáo & Nhập/Xuất' }] },
+  { id: 'settings', group: 'Hệ thống', label: 'Cài đặt', tabs: [{ id: 'settings', label: 'Cài đặt & Cắm Tool' }] },
 ] as const;
 const sectionOfTab = (tab: string) => SECTIONS.find((sec) => sec.tabs.some((t) => t.id === tab)) ?? SECTIONS[0];
 
@@ -82,8 +85,9 @@ interface NavGroup {
     section: string;
     id: string;
     label: string;
-    icon: React.ComponentType<{ className?: string }>;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     badge?: number | string;
+    tabs: ReadonlyArray<{ id: string; label: string }>;
   }[];
 }
 
@@ -131,6 +135,33 @@ export default function DashboardPage() {
 
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    competitors: true,
+    catalog: false,
+    analysis: false,
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const saved = window.localStorage.getItem('crh-theme');
+    const initial: 'light' | 'dark' =
+      saved === 'dark' || document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    setTheme(initial);
+    document.documentElement.dataset.theme = initial;
+  }, []);
+
+  const toggleTheme = (next: 'light' | 'dark') => {
+    setTheme(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = next;
+      try {
+        window.localStorage.setItem('crh-theme', next);
+      } catch {
+        // ignore private mode
+      }
+    }
+  };
 
   // Sync state with URL query params (?workspace=...&tab=...&productId=...&store=...)
   const updateUrlParams = useCallback(
@@ -236,44 +267,96 @@ export default function DashboardPage() {
     updateUrlParams(newWsId, activeTab, nextProdId, 'ALL');
   };
 
-  // Filter scoped data strictly by active workspace (A2)
-  const currentWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || null;
-  const currentStores = stores.filter((s) => s.workspaceId === activeWorkspaceId);
-  const currentNiches = customNiches.filter((n) => n.workspaceId === activeWorkspaceId);
-  const currentProducts = products.filter((p) => p.workspaceId === activeWorkspaceId);
-  const currentAds = ads.filter((a) => a.workspaceId === activeWorkspaceId);
-  const currentExperiments = experiments.filter((e) => e.workspaceId === activeWorkspaceId);
-  const currentJobs = jobs.filter((j) => j.workspaceId === activeWorkspaceId);
+  // Filter scoped data strictly by active workspace (A2) — memoized so child charts/radars
+  // (2,700+ products) never recompute on unrelated UI renders or background health ticks.
+  const currentWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) || null,
+    [workspaces, activeWorkspaceId]
+  );
+  const currentStores = useMemo(
+    () => stores.filter((s) => s.workspaceId === activeWorkspaceId),
+    [stores, activeWorkspaceId]
+  );
+  const currentNiches = useMemo(
+    () => customNiches.filter((n) => n.workspaceId === activeWorkspaceId),
+    [customNiches, activeWorkspaceId]
+  );
+  const currentProducts = useMemo(
+    () => products.filter((p) => p.workspaceId === activeWorkspaceId),
+    [products, activeWorkspaceId]
+  );
+  const currentAds = useMemo(
+    () => ads.filter((a) => a.workspaceId === activeWorkspaceId),
+    [ads, activeWorkspaceId]
+  );
+  const currentExperiments = useMemo(
+    () => experiments.filter((e) => e.workspaceId === activeWorkspaceId),
+    [experiments, activeWorkspaceId]
+  );
+  const currentJobs = useMemo(
+    () => jobs.filter((j) => j.workspaceId === activeWorkspaceId),
+    [jobs, activeWorkspaceId]
+  );
   const isWorkspaceAdmin =
     user?.role !== 'viewer' &&
     (user?.memberships?.some((m) => m.workspaceId === activeWorkspaceId && m.role === 'admin') ?? false);
-  const currentCostScenarios = costScenarios.filter((c) => c.workspaceId === activeWorkspaceId);
+  const currentCostScenarios = useMemo(
+    () => costScenarios.filter((c) => c.workspaceId === activeWorkspaceId),
+    [costScenarios, activeWorkspaceId]
+  );
 
-  const selectedProduct =
-    currentProducts.find((p) => p.id === selectedProductId) ||
-    currentProducts[0] ||
-    null;
+  const selectedProduct = useMemo(
+    () => currentProducts.find((p) => p.id === selectedProductId) || currentProducts[0] || null,
+    [currentProducts, selectedProductId]
+  );
 
-  const currentScorecard = selectedProduct
-    ? scorecards.find((s) => s.productId === selectedProduct.id && s.workspaceId === activeWorkspaceId) || null
-    : null;
+  const currentScorecard = useMemo(
+    () =>
+      selectedProduct
+        ? scorecards.find((s) => s.productId === selectedProduct.id && s.workspaceId === activeWorkspaceId) || null
+        : null,
+    [selectedProduct, scorecards, activeWorkspaceId]
+  );
 
-  const runningJobsCount = currentJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length;
-  const succeededJobsCount = currentJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
+  const runningJobsCount = useMemo(
+    () => currentJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length,
+    [currentJobs]
+  );
+  const succeededJobsCount = useMemo(
+    () => currentJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length,
+    [currentJobs]
+  );
   const hasActiveJobs = runningJobsCount > 0;
   currentProductsCountRef.current = currentProducts.length;
   const canManageCollection = user?.role === 'admin' || isWorkspaceAdmin;
-  const workspaceSummary: WorkspaceDataSummary = {
-    products: currentProducts.length,
-    stores: currentStores.length,
-    niches: currentNiches.length,
-    ads: currentAds.length,
-    experiments: currentExperiments.length,
-    jobs: currentJobs.length,
-    runningJobs: runningJobsCount,
-    scorecards: scorecards.filter((s) => s.workspaceId === activeWorkspaceId).length,
-    costScenarios: currentCostScenarios.length,
-  };
+  const workspaceScorecardsCount = useMemo(
+    () => scorecards.filter((s) => s.workspaceId === activeWorkspaceId).length,
+    [scorecards, activeWorkspaceId]
+  );
+  const workspaceSummary: WorkspaceDataSummary = useMemo(
+    () => ({
+      products: currentProducts.length,
+      stores: currentStores.length,
+      niches: currentNiches.length,
+      ads: currentAds.length,
+      experiments: currentExperiments.length,
+      jobs: currentJobs.length,
+      runningJobs: runningJobsCount,
+      scorecards: workspaceScorecardsCount,
+      costScenarios: currentCostScenarios.length,
+    }),
+    [
+      currentProducts.length,
+      currentStores.length,
+      currentNiches.length,
+      currentAds.length,
+      currentExperiments.length,
+      currentJobs.length,
+      runningJobsCount,
+      workspaceScorecardsCount,
+      currentCostScenarios.length,
+    ]
+  );
 
   useEffect(() => {
     const shouldPoll = ['overview', 'niche-radar', 'jobs', 'stores', 'products'].includes(activeTab) || hasActiveJobs;
@@ -281,7 +364,14 @@ export default function DashboardPage() {
     const controller = new AbortController();
     let lastCatalogRefresh = 0;
     const targetWsId = activeWorkspaceId;
+    const jobSig = (list: CollectionJob[]) =>
+      list
+        .map((j) => `${j.id}:${j.state}:${j.updatedAt || ''}:${j.resultSummary || ''}:${j.errorMessage || ''}`)
+        .join('|');
     const poll = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !hasActiveJobs) {
+        return;
+      }
       try {
         const response = await fetch(`/api/jobs?workspaceId=${encodeURIComponent(targetWsId)}`, { signal: controller.signal });
         if (response.status === 401) {
@@ -292,8 +382,24 @@ export default function DashboardPage() {
         const result = text ? JSON.parse(text) : null;
         if (result?.success && !controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
           const nextJobs: CollectionJob[] = result.data || [];
-          setJobs((prev) => [...prev.filter((job) => job.workspaceId !== targetWsId), ...nextJobs]);
-          setWorkerHealth(result.worker || null);
+          const nextSig = jobSig(nextJobs);
+          setJobs((prev) => {
+            const prevWsJobs = prev.filter((job) => job.workspaceId === targetWsId);
+            if (prevWsJobs.length === nextJobs.length && jobSig(prevWsJobs) === nextSig) {
+              return prev;
+            }
+            return [...prev.filter((job) => job.workspaceId !== targetWsId), ...nextJobs];
+          });
+          const nextWorker = result.worker || null;
+          setWorkerHealth((prev) => {
+            if (!prev && !nextWorker) return prev;
+            if (prev && nextWorker && prev.online === nextWorker.online) {
+              if (activeTab !== 'jobs' || prev.lastSeenAt === nextWorker.lastSeenAt) {
+                return prev;
+              }
+            }
+            return nextWorker;
+          });
           const doneCount = nextJobs.filter((j) => j.state === 'succeeded' || j.state === 'partial').length;
           const activeCount = nextJobs.filter((j) => ['queued', 'running', 'retry_scheduled'].includes(j.state)).length;
           const now = Date.now();
@@ -340,11 +446,14 @@ export default function DashboardPage() {
           }
         }
       } catch {
-        if (!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) setWorkerHealth(null);
+        if (!controller.signal.aborted && activeWorkspaceIdRef.current === targetWsId) {
+          setWorkerHealth((prev) => (prev === null ? prev : null));
+        }
       }
     };
     void poll();
-    const timer = window.setInterval(poll, activeTab === 'jobs' ? 3000 : 5000);
+    const intervalMs = hasActiveJobs ? 3000 : activeTab === 'jobs' ? 6000 : 20000;
+    const timer = window.setInterval(poll, intervalMs);
     return () => {
       controller.abort();
       window.clearInterval(timer);
@@ -784,26 +893,44 @@ export default function DashboardPage() {
     reports: FileSpreadsheet,
     settings: Settings,
   };
-  const rankedProductsCount = currentProducts.filter(
-    (p) => p.salesRank != null || p.trendingRank != null || (p.observations || []).some((o) => o.salesRank != null || o.trendingRank != null)
-  ).length;
-  const SECTION_BADGES: Record<string, number | string | undefined> = {
-    'niche-radar': rankedProductsCount > 0 ? rankedProductsCount : undefined,
-    catalog: currentProducts.length > 0 ? currentProducts.length.toLocaleString('en-US') : undefined,
-    competitors: currentStores.length > 0 ? currentStores.length : undefined,
-  };
-  const GROUP_ORDER = ['Quy trình nghiên cứu', 'Chốt kèo & Báo cáo', 'Hệ thống'] as const;
-  const navGroups: NavGroup[] = GROUP_ORDER.map((groupTitle) => ({
-    title: groupTitle,
-    items: SECTIONS.filter((sec) => sec.group === groupTitle).map((sec) => ({
-      section: sec.id,
-      id: sec.tabs[0].id,
-      label: sec.label,
-      icon: SECTION_ICONS[sec.id],
-      badge: SECTION_BADGES[sec.id],
-    })),
-  }));
+  const rankedProductsCount = useMemo(
+    () =>
+      currentProducts.filter(
+        (p) =>
+          p.salesRank != null ||
+          p.trendingRank != null ||
+          (p.observations || []).some((o) => o.salesRank != null || o.trendingRank != null)
+      ).length,
+    [currentProducts]
+  );
+  const navGroups: NavGroup[] = useMemo(() => {
+    const badges: Record<string, number | string | undefined> = {
+      'niche-radar': rankedProductsCount > 0 ? rankedProductsCount : undefined,
+      catalog: currentProducts.length > 0 ? currentProducts.length.toLocaleString('en-US') : undefined,
+      competitors: currentStores.length > 0 ? currentStores.length : undefined,
+    };
+    const GROUP_ORDER = ['Quy trình nghiên cứu', 'Chốt kèo & Báo cáo', 'Hệ thống'] as const;
+    return GROUP_ORDER.map((groupTitle) => ({
+      title: groupTitle,
+      items: SECTIONS.filter((sec) => sec.group === groupTitle).map((sec) => ({
+        section: sec.id,
+        id: sec.tabs[0].id,
+        label: sec.label,
+        icon: SECTION_ICONS[sec.id],
+        badge: badges[sec.id],
+        tabs: sec.tabs,
+      })),
+    }));
+  }, [rankedProductsCount, currentProducts.length, currentStores.length]);
   const activeSection = sectionOfTab(activeTab);
+
+  useEffect(() => {
+    if (activeSection.tabs.length > 1) {
+      setExpandedSections((prev) =>
+        prev[activeSection.id] ? prev : { ...prev, [activeSection.id]: true }
+      );
+    }
+  }, [activeSection.id, activeSection.tabs.length]);
   const goToTab = (tab: string) => {
     setActiveTab(tab);
     updateUrlParams(activeWorkspaceId, tab, selectedProductId);
@@ -852,21 +979,23 @@ export default function DashboardPage() {
   if(user&&!loading&&(workspaces.length===0||creatingWorkspace))return <CreateWorkspaceView onCancel={workspaces.length?()=>setCreatingWorkspace(false):undefined}/>;
   if (loading) {
     return (
-      <div className="min-h-screen bg-obsidian-950 flex flex-col items-center justify-center text-white space-y-5 relative overflow-hidden">
-        <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,_rgba(20,184,166,0.14),_transparent_55%)]" />
+      <div className="min-h-screen bg-[var(--crh-canvas)] flex flex-col items-center justify-center text-[var(--crh-ink)] space-y-5 relative overflow-hidden">
         <div className="relative">
-          <img
-            src="/images/brand-mark.png"
-            alt="CRH"
-            className="w-14 h-14 rounded-2xl border border-teal-400/30 shadow-crh-glow object-cover"
-          />
-          <span className="absolute -inset-1 rounded-2xl border border-teal-400/40 crh-pulse-ring" aria-hidden />
+          <div className="w-14 h-14 rounded-2xl bg-[var(--crh-surface)] border border-[var(--crh-border)] shadow-crh-card flex items-center justify-center">
+            <svg viewBox="0 0 32 32" className="w-8 h-8 text-[var(--crh-ink)]" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+              <circle cx="16" cy="16" r="12" />
+              <ellipse cx="16" cy="16" rx="6" ry="12" />
+              <path d="M4 16h24M6 10.5h20M6 21.5h20" />
+              <circle cx="22" cy="10" r="2.2" fill="#e24d2e" stroke="none" />
+            </svg>
+          </div>
+          <span className="absolute -inset-1 rounded-2xl border border-coral-400/50 crh-pulse-ring" aria-hidden />
         </div>
         <div className="text-center space-y-1">
-          <p className="font-mono text-xs font-bold tracking-[0.18em] text-teal-300 uppercase">
+          <p className="font-mono text-xs font-bold tracking-[0.18em] text-coral-600 uppercase">
             COMMERCE RESEARCH HUB
           </p>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[var(--crh-ink-muted)]">
             Đang tải dữ liệu workspace...
           </p>
         </div>
@@ -876,122 +1005,213 @@ export default function DashboardPage() {
 
   const activeTabMeta = activeSection.tabs.find((t) => t.id === activeTab);
 
-  return (
-    <div className="min-h-screen flex bg-[var(--crh-canvas)] text-slate-900">
-      {/* Desktop Obsidian Command Sidebar */}
-      <aside
-        aria-label="Thanh điều hướng chính"
-        className="hidden lg:flex flex-col justify-between w-64 shrink-0 bg-obsidian-900 text-slate-300 border-r border-slate-800/90 sticky top-0 h-screen overflow-y-auto crh-dark-scroll"
-      >
-        <div>
-          {/* Brand Lockup */}
-          <div className="h-16 px-4 flex items-center gap-3 border-b border-white/[0.07]">
-            <img
-              src="/images/brand-mark.png"
-              alt="Commerce Research Hub"
-              className="w-9 h-9 shrink-0 rounded-xl border border-teal-400/25 shadow-crh-glow object-cover"
-            />
-            <div className="min-w-0">
-              <div className="font-extrabold text-[13px] text-white tracking-tight truncate leading-none">
-                COMMERCE HUB
-              </div>
-              <div className="mt-1 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-400" aria-hidden />
-                <span className="font-mono text-[10px] font-semibold text-teal-300/90 uppercase tracking-wider truncate">
-                  Intelligence OS
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Primary Navigation */}
-          <div className="py-5 px-3 space-y-5">
-            {navGroups.map((group) => (
-              <div key={group.title} className="space-y-1">
-                <div className="px-3 pb-1.5 text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-slate-500">
-                  {group.title}
-                </div>
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeSection.id === item.section;
-                  return (
-                    <button
-                      aria-current={isActive ? 'page' : undefined}
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
+  const renderNavList = (isMobile = false) => (
+    <div className="space-y-3">
+      {navGroups.map((group, gIdx) => (
+        <div key={group.title} className={`space-y-0.5 ${gIdx > 0 ? 'pt-3 border-t border-[var(--crh-border)]' : ''}`}>
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const isSectionActive = activeSection.id === item.section;
+            const hasSubTabs = item.tabs.length > 1;
+            const isExpanded = !!expandedSections[item.section];
+            return (
+              <div key={item.id} className="space-y-0.5">
+                <div className="flex items-center gap-0.5">
+                  <button
+                    aria-current={isSectionActive && !hasSubTabs ? 'page' : undefined}
+                    type="button"
+                    onClick={() => {
+                      if (hasSubTabs) {
+                        if (isSectionActive) {
+                          setExpandedSections((prev) => ({ ...prev, [item.section]: !prev[item.section] }));
+                        } else {
+                          setExpandedSections((prev) => ({ ...prev, [item.section]: true }));
+                          setActiveTab(item.id);
+                          updateUrlParams(activeWorkspaceId, item.id, selectedProductId);
+                          if (isMobile) setMobileMenuOpen(false);
+                        }
+                      } else {
                         setActiveTab(item.id);
                         updateUrlParams(activeWorkspaceId, item.id, selectedProductId);
-                      }}
-                      className={`group relative w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-[background-color,color,border-color] duration-150 ${
-                        isActive
-                          ? 'bg-gradient-to-r from-teal-500/20 via-teal-500/10 to-transparent text-white border border-teal-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                          : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.04] border border-transparent'
-                      }`}
-                    >
-                      {isActive && (
+                        if (isMobile) setMobileMenuOpen(false);
+                      }
+                    }}
+                    className={`group relative flex-1 flex items-center justify-between px-3 py-2 rounded-xl text-[13px] transition-[background-color,color,box-shadow] duration-150 ${
+                      isSectionActive && (!hasSubTabs || !isExpanded)
+                        ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] font-semibold shadow-crh-pill'
+                        : isSectionActive
+                          ? 'text-[var(--crh-ink)] font-semibold'
+                          : 'text-[var(--crh-ink-secondary)] font-medium hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface)]/55'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        strokeWidth={isSectionActive ? 2 : 1.6}
+                        className={`w-4 h-4 shrink-0 transition-colors ${
+                          isSectionActive ? 'text-coral-500' : 'text-[var(--crh-ink-muted)] group-hover:text-[var(--crh-ink)]'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.badge !== undefined && !hasSubTabs && (
                         <span
-                          aria-hidden
-                          className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-teal-400 shadow-[0_0_10px_rgba(45,212,191,0.8)]"
-                        />
-                      )}
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Icon
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            isActive ? 'text-teal-300' : 'text-slate-500 group-hover:text-slate-300'
-                          }`}
-                        />
-                        <span className="truncate">{item.label}</span>
-                      </div>
-                      {item.badge !== undefined && (
-                        <span
-                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
-                            isActive
-                              ? 'bg-teal-400/20 text-teal-200 border border-teal-400/30'
-                              : 'bg-white/[0.06] text-slate-400'
+                          className={`font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums ${
+                            isSectionActive
+                              ? 'bg-coral-100 text-coral-700'
+                              : 'text-[var(--crh-ink-muted)]'
                           }`}
                         >
                           {item.badge}
                         </span>
                       )}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
+                      {hasSubTabs && (
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-[var(--crh-ink-muted)] transition-transform duration-150 ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden
+                        />
+                      )}
+                    </div>
+                  </button>
+                </div>
 
-        {/* Bottom Live Crawler Telemetry Dock */}
-        <div className="p-3 pb-14 border-t border-white/[0.07]">
+                {/* Tree-connector sub-navigation (Dribbble Data Sources motif) */}
+                {hasSubTabs && isExpanded && (
+                  <div className="ml-5 pl-3 border-l border-slate-300/75 dark:border-slate-700/80 space-y-0.5 py-0.5">
+                    {item.tabs.map((sub) => {
+                      const isSubActive = activeTab === sub.id;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          aria-current={isSubActive ? 'page' : undefined}
+                          onClick={() => {
+                            setActiveTab(sub.id);
+                            updateUrlParams(activeWorkspaceId, sub.id, selectedProductId);
+                            if (isMobile) setMobileMenuOpen(false);
+                          }}
+                          className={`relative w-full text-left px-3 py-1.5 rounded-xl text-xs transition-[background-color,color,box-shadow] duration-150 ${
+                            isSubActive
+                              ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] font-semibold shadow-crh-pill'
+                              : 'text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface)]/50 font-medium'
+                          }`}
+                        >
+                          <span
+                            aria-hidden
+                            className={`absolute -left-3 top-1/2 w-2.5 h-px ${
+                              isSubActive ? 'bg-coral-400' : 'bg-slate-300/75 dark:bg-slate-700/80'
+                            }`}
+                          />
+                          <span className="truncate block">{sub.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
+  const renderSidebarFooter = () => (
+    <div className="px-4 py-4 space-y-3">
+      <button
+        type="button"
+        onClick={() => {
+          goToTab('jobs');
+          setMobileMenuOpen(false);
+        }}
+        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-[var(--crh-surface)]/70 transition-colors text-[11px]"
+      >
+        <span className="inline-flex items-center gap-2 font-medium text-[var(--crh-ink-secondary)]">
+          <span className="relative flex h-2 w-2" aria-hidden>
+            {workerHealth?.online && (
+              <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 crh-pulse-ring" />
+            )}
+            <span
+              className={`relative inline-flex rounded-full h-2 w-2 ${
+                workerHealth?.online ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
+          </span>
+          <span>{workerHealth?.online ? 'Crawler Online' : 'Crawler Sẵn sàng'}</span>
+        </span>
+        <span className="font-mono text-[10px] text-[var(--crh-ink-muted)] tabular-nums">
+          {runningJobsCount > 0 ? `${runningJobsCount} chạy` : `${currentJobs.length} job`}
+        </span>
+      </button>
+
+      {/* Dribbble-style Light / Dark Theme Switcher Pill (inset slightly right so dev badges never overlap) */}
+      <div className="flex items-center justify-between px-1">
+        <span className="font-mono text-[10px] text-[var(--crh-ink-muted)] tracking-wide">by CRH</span>
+        <div
+          role="group"
+          aria-label="Chế độ giao diện Sáng / Tối"
+          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[var(--crh-surface-subtle)]"
+        >
           <button
             type="button"
-            onClick={() => goToTab('jobs')}
-            className="w-full text-left p-3.5 rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] hover:border-teal-400/30 transition-[background-color,border-color] duration-150"
+            aria-label="Giao diện sáng"
+            aria-pressed={theme === 'light'}
+            onClick={() => toggleTheme('light')}
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-[background-color,color,box-shadow] duration-150 ${
+              theme === 'light'
+                ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] shadow-crh-pill'
+                : 'text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)]'
+            }`}
           >
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-200">
-              <span>Unified Crawler</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="relative flex h-2 w-2" aria-hidden>
-                  {workerHealth?.online && (
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 crh-pulse-ring" />
-                  )}
-                  <span
-                    className={`relative inline-flex rounded-full h-2 w-2 ${
-                      workerHealth?.online ? 'bg-emerald-400' : 'bg-slate-500'
-                    }`}
-                  />
-                </span>
-                <span className={`font-mono text-[10px] ${workerHealth?.online ? 'text-emerald-300' : 'text-slate-400'}`}>
-                  {workerHealth?.online ? 'ONLINE' : 'SẴN SÀNG'}
-                </span>
-              </span>
-            </div>
-            <p className="mt-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
-              {runningJobsCount} đang chạy · {currentJobs.length} tổng job
-            </p>
+            <Sun className="w-3.5 h-3.5" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            aria-label="Giao diện tối"
+            aria-pressed={theme === 'dark'}
+            onClick={() => toggleTheme('dark')}
+            className={`w-7 h-7 rounded-full flex items-center justify-center transition-[background-color,color,box-shadow] duration-150 ${
+              theme === 'dark'
+                ? 'bg-[var(--crh-surface)] text-[var(--crh-ink)] shadow-crh-pill'
+                : 'text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)]'
+            }`}
+          >
+            <Moon className="w-3.5 h-3.5" strokeWidth={1.8} />
           </button>
         </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[var(--crh-canvas)] text-[var(--crh-ink)]">
+      {/* Desktop Light Studio Seamless Sidebar */}
+      <aside
+        aria-label="Thanh điều hướng chính"
+        className="hidden lg:flex flex-col justify-between w-[224px] shrink-0 bg-[var(--crh-shell)] sticky top-0 h-screen overflow-y-auto"
+      >
+        <div>
+          {/* Geometric Wireframe Globe Brand Mark (Dribbble Marketing Intelligence motif) */}
+          <div className="h-16 px-5 flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-[var(--crh-surface)] shadow-crh-pill flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 32 32" className="w-5 h-5 text-[var(--crh-ink)]" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <circle cx="16" cy="16" r="11.5" />
+                <ellipse cx="16" cy="16" rx="5.5" ry="11.5" />
+                <path d="M4.5 16h23M6.5 10.5h19M6.5 21.5h19" />
+                <circle cx="22" cy="10.5" r="2.2" fill="#e55033" stroke="none" />
+              </svg>
+            </div>
+            <span className="font-bold text-[14px] text-[var(--crh-ink)] tracking-tight truncate">
+              CrawlBot
+            </span>
+          </div>
+
+          <nav className="py-2 px-3">{renderNavList(false)}</nav>
+        </div>
+
+        {renderSidebarFooter()}
       </aside>
 
       {/* Mobile Navigation Drawer Overlay */}
@@ -1000,68 +1220,36 @@ export default function DashboardPage() {
           role="dialog"
           aria-modal="true"
           aria-label="Menu điều hướng di động"
-          className="fixed inset-0 z-50 lg:hidden flex bg-obsidian-950/75 backdrop-blur-sm"
+          className="fixed inset-0 z-50 lg:hidden flex bg-slate-950/40 backdrop-blur-xs"
         >
-          <div className="w-72 bg-obsidian-900 text-slate-200 h-full p-4 overflow-y-auto flex flex-col justify-between shadow-2xl border-r border-slate-800">
-            <div className="space-y-6">
-              <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
+          <div className="w-72 bg-[var(--crh-shell)] text-[var(--crh-ink)] h-full flex flex-col justify-between shadow-2xl border-r border-[var(--crh-border)] overflow-y-auto">
+            <div>
+              <div className="flex items-center justify-between px-4 h-16 border-b border-[var(--crh-border)]">
                 <div className="flex items-center gap-2.5">
-                  <img
-                    src="/images/brand-mark.png"
-                    alt="CRH"
-                    className="w-8 h-8 rounded-lg border border-teal-400/25 object-cover"
-                  />
-                  <span className="font-bold text-sm text-white">Điều hướng CRH</span>
+                  <div className="w-8 h-8 rounded-full bg-[var(--crh-surface)] border border-[var(--crh-border)] shadow-xs flex items-center justify-center">
+                    <svg viewBox="0 0 32 32" className="w-5 h-5 text-[var(--crh-ink)]" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                      <circle cx="16" cy="16" r="11.5" />
+                      <ellipse cx="16" cy="16" rx="5.5" ry="11.5" />
+                      <path d="M4.5 16h23" />
+                      <circle cx="22" cy="10.5" r="2.2" fill="#e24d2e" stroke="none" />
+                    </svg>
+                  </div>
+                  <span className="font-bold text-sm text-[var(--crh-ink)]">CrawlBot Hub</span>
                 </div>
                 <button
                   type="button"
                   aria-label="Đóng menu"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+                  className="p-1.5 rounded-full text-[var(--crh-ink-muted)] hover:text-[var(--crh-ink)] hover:bg-[var(--crh-surface)]"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {navGroups.map((group) => (
-                <div key={group.title} className="space-y-1">
-                  <div className="px-3 pb-1 text-[10px] font-mono font-bold uppercase tracking-[0.14em] text-slate-500">
-                    {group.title}
-                  </div>
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeSection.id === item.section;
-                    return (
-                      <button
-                        aria-current={isActive ? 'page' : undefined}
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          updateUrlParams(activeWorkspaceId, item.id, selectedProductId);
-                          setMobileMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold ${
-                          isActive
-                            ? 'bg-teal-500/20 text-white border border-teal-400/30'
-                            : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Icon className={`w-4 h-4 ${isActive ? 'text-teal-300' : 'text-slate-500'}`} />
-                          <span>{item.label}</span>
-                        </div>
-                        {item.badge !== undefined && (
-                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-full bg-white/10 text-slate-200">
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
+              <nav className="p-3">{renderNavList(true)}</nav>
             </div>
+
+            {renderSidebarFooter()}
           </div>
           <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
         </div>
@@ -1085,12 +1273,26 @@ export default function DashboardPage() {
           tabLabel={activeTabMeta?.label}
           crawlProgress={{ active: runningJobsCount, total: currentJobs.length, succeeded: succeededJobsCount }}
           onOpenJobs={() => goToTab('jobs')}
+          products={currentProducts}
+          stores={currentStores}
+          niches={currentNiches}
+          ads={currentAds}
+          jobs={currentJobs}
+          workerOnline={!!workerHealth?.online}
+          onOpenProduct={(product) => openProductInView(product, 'products')}
+          onOpenStore={(store) => {
+            setSelectedStoreFilter(store.id);
+            setActiveTab('products');
+            updateUrlParams(activeWorkspaceId, 'products', selectedProductId, store.id);
+          }}
+          onOpenNiche={(nicheName) => openRadarWithIntent({ niche: nicheName })}
+          onNavigateTab={goToTab}
         />
 
         {mutationNotice && (
           <div
             role="status"
-            className="mx-4 sm:mx-6 lg:mx-8 mt-4 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 shadow-xs"
+            className="mx-4 sm:mx-6 lg:mx-7 mt-3 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 shadow-xs"
           >
             <span>{mutationNotice}</span>
             <button
@@ -1103,10 +1305,10 @@ export default function DashboardPage() {
             </button>
           </div>
         )}
-        {mutationError&&<div role="alert" className="mx-4 sm:mx-6 lg:mx-8 mt-4 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800 shadow-xs"><span>{mutationError}</span><button onClick={()=>setMutationError('')} aria-label="Đóng thông báo" className="ml-4 px-2 py-0.5 rounded-lg hover:bg-rose-100 text-rose-700">×</button></div>}
+        {mutationError&&<div role="alert" className="mx-4 sm:mx-6 lg:mx-7 mt-3 flex items-center justify-between rounded-2xl border border-coral-200 bg-coral-50 px-4 py-2.5 text-xs font-semibold text-coral-800 shadow-xs"><span>{mutationError}</span><button onClick={()=>setMutationError('')} aria-label="Đóng thông báo" className="ml-4 px-2 py-0.5 rounded-lg hover:bg-coral-100 text-coral-700">×</button></div>}
 
         {/* Main Content Area */}
-        <main className="flex-1 w-full max-w-[1480px] mx-auto min-w-0 p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 w-full max-w-[1560px] mx-auto min-w-0 px-4 sm:px-6 lg:px-7 pb-8 pt-2">
           {activeSection.tabs.length > 1 && (
             <SectionTabs label={activeSection.label} tabs={[...activeSection.tabs]} active={activeTab} onSelect={goToTab} />
           )}
@@ -1119,11 +1321,16 @@ export default function DashboardPage() {
               ads={currentAds}
               experiments={currentExperiments}
               customNiches={currentNiches}
+              jobs={currentJobs}
+              scorecards={scorecards.filter((sc) => sc.workspaceId === activeWorkspaceId)}
+              costScenarios={currentCostScenarios}
               isAdmin={canManageCollection}
               onNavigate={goToTab}
               onOpenNicheHunter={() => openRadarWithIntent({ openHunter: true })}
               onOpenRadarFiltered={(opts) => openRadarWithIntent(opts)}
               onOpenProduct={(product) => openProductInView(product, 'products')}
+              onSelectForProfitCalc={(product) => openProductInView(product, 'profit-calc')}
+              onLaunchExperiment={(product) => handleLaunchExperiment({ productId: product.id })}
               onStoreCreated={(st) => setStores((prev) => [st, ...prev.filter((x) => x.id !== st.id)])}
               onJobEnqueued={(j) => setJobs((prev) => [j, ...prev.filter((x) => x.id !== j.id)])}
             />

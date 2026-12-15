@@ -179,7 +179,7 @@ export function QuickCrawlBar({
             onClick={() => setMode('store_check')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               mode === 'store_check'
-                ? 'bg-teal-600 text-white shadow-xs'
+                ? 'bg-coral-500 text-white shadow-xs'
                 : isDark
                   ? 'text-slate-300 hover:text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -193,7 +193,7 @@ export function QuickCrawlBar({
             onClick={() => setMode('product_scrape')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
               mode === 'product_scrape'
-                ? 'bg-teal-600 text-white shadow-xs'
+                ? 'bg-coral-500 text-white shadow-xs'
                 : isDark
                   ? 'text-slate-300 hover:text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -207,7 +207,7 @@ export function QuickCrawlBar({
         {/* URL Input */}
         <div className="relative flex-1 min-w-0">
           <Globe2
-            className={`w-4 h-4 absolute left-3 top-2.5 ${isDark ? 'text-teal-300/80' : 'text-slate-400'}`}
+            className={`w-4 h-4 absolute left-3 top-2.5 ${isDark ? 'text-coral-300' : 'text-slate-400'}`}
             aria-hidden
           />
           <input
@@ -223,7 +223,7 @@ export function QuickCrawlBar({
             className={`w-full pl-9 pr-3 py-2 rounded-xl text-xs font-mono focus:outline-none ${
               isDark
                 ? 'bg-transparent text-white placeholder:text-slate-400'
-                : 'bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-teal-600'
+                : 'bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-coral-500'
             }`}
           />
         </div>

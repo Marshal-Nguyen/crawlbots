@@ -398,7 +398,7 @@ export function AdsView({
       case AdPlatform.META:
         return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80">META ADS</span>;
       case AdPlatform.TIKTOK:
-        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-obsidian-900 text-white">TIKTOK ADS</span>;
+        return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900 text-white">TIKTOK ADS</span>;
       case AdPlatform.GOOGLE:
         return <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">GOOGLE ADS</span>;
       default:
@@ -420,7 +420,7 @@ export function AdsView({
   const getEvidenceBadge = (status: string) => {
     const label = EVIDENCE_STATUS_LABELS[status] || status;
     if (status === EvidenceStatus.VERIFIED) {
-      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200/80">✓ {label}</span>;
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">✓ {label}</span>;
     }
     if (status === EvidenceStatus.DISPUTED) {
       return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80">✗ {label}</span>;
@@ -432,28 +432,18 @@ export function AdsView({
 
   return (
     <div className="space-y-6">
-      {/* Obsidian Ad Intelligence Discovery Center */}
-      <section className="crh-obsidian-banner p-6 space-y-4">
-        <img
-          src="/images/cockpit-banner-bg.jpg"
-          alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-80 select-none"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070b14] via-[#070b14]/90 to-[#070b14]/45"
-        />
+      {/* Quiet Precision Bento Ad Intelligence Discovery Center */}
+      <section className="crh-banner p-5 sm:p-6 space-y-4">
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-[10px] font-mono font-bold text-teal-300 uppercase tracking-wider">
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-coral-50 border border-coral-200/80 text-[10px] font-mono font-bold text-coral-600 uppercase tracking-wider">
               <Radar className="w-3 h-3" aria-hidden />
               Ad Intelligence &amp; Creative Teardown
             </div>
-            <h2 className="mt-2 text-lg sm:text-xl font-extrabold tracking-tight text-white">
+            <h2 className="mt-2 text-lg sm:text-xl font-bold tracking-tight text-slate-900">
               Quét quảng cáo đối thủ &amp; Bóc tách góc đánh Winning Ads
             </h2>
-            <p className="text-xs text-slate-300/90 mt-1 max-w-2xl leading-relaxed">
+            <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
               Tự động thu thập mẫu quảng cáo công khai từ Meta Ad Library / Google Ads Transparency, chấm điểm Hook 3 giây đầu và chuyển thẳng thành chiến dịch thử nghiệm đối trọng.
             </p>
           </div>
@@ -469,7 +459,7 @@ export function AdsView({
         {/* Store quick-select chips */}
         {stores.length > 0 && (
           <div className="relative z-10 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-400 font-medium mr-1">Chọn nhanh Store:</span>
+            <span className="text-slate-500 font-medium mr-1">Chọn nhanh Store:</span>
             {stores.slice(0, 8).map((s) => (
               <button
                 key={s.id}
@@ -479,10 +469,10 @@ export function AdsView({
                   setDiscoverStoreId(s.id);
                   if (s.targetMarkets?.[0]) setDiscoverCountry(s.targetMarkets[0]);
                 }}
-                className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                className={`px-2.5 py-1 rounded-full border font-semibold transition-colors ${
                   discoverStoreId === s.id
-                    ? 'bg-teal-500/25 border-teal-400/50 text-teal-200'
-                    : 'bg-white/[0.06] border-white/10 text-slate-300 hover:bg-white/10'
+                    ? 'bg-coral-50 border-coral-300 text-coral-700'
+                    : 'bg-slate-50 border-slate-200/80 text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 {s.name} ({s.domain})
@@ -494,14 +484,14 @@ export function AdsView({
         {/* Auto-Discover Form */}
         <form
           onSubmit={handleDiscoverAds}
-          className="relative z-10 flex flex-col md:flex-row items-stretch md:items-center gap-2 p-2 rounded-2xl bg-white/[0.06] border border-white/15 backdrop-blur-sm"
+          className="relative z-10 flex flex-col md:flex-row items-stretch md:items-center gap-2 p-2 rounded-2xl bg-slate-50/90 border border-slate-200/80"
         >
-          <div className="flex rounded-xl bg-obsidian-950/70 p-1 shrink-0">
+          <div className="flex rounded-xl bg-slate-200/70 p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setDiscoverPlatform('meta')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                discoverPlatform === 'meta' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                discoverPlatform === 'meta' ? 'bg-white text-slate-900 shadow-crh-pill' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Meta Ad Library
@@ -509,8 +499,8 @@ export function AdsView({
             <button
               type="button"
               onClick={() => setDiscoverPlatform('google')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                discoverPlatform === 'google' ? 'bg-teal-600 text-white' : 'text-slate-300 hover:text-white'
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                discoverPlatform === 'google' ? 'bg-white text-slate-900 shadow-crh-pill' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Google Ads
@@ -526,17 +516,17 @@ export function AdsView({
               setDiscoverStoreId('');
             }}
             placeholder="Nhập tên thương hiệu, domain hoặc sản phẩm (vd: YODY, yody.vn, áo polo)..."
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-transparent text-xs text-white placeholder:text-slate-400 focus:outline-none font-mono"
+            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-slate-200/80 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-coral-500 font-mono"
           />
 
           <select
             aria-label="Quốc gia quét ads"
             value={discoverCountry}
             onChange={(e) => setDiscoverCountry(e.target.value)}
-            className="px-2.5 py-2 rounded-xl bg-obsidian-900/90 border border-white/15 text-xs font-semibold text-slate-100 focus:outline-none"
+            className="crh-select px-2.5 py-2 text-xs font-semibold"
           >
             {SUPPORTED_MARKETS.map((m) => (
-              <option key={m.code} value={m.code} className="bg-slate-900 text-white">
+              <option key={m.code} value={m.code}>
                 {m.flag} {m.code}
               </option>
             ))}
@@ -554,12 +544,12 @@ export function AdsView({
 
         {/* Direct External Research Links */}
         <div className="relative z-10 flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="text-slate-400">Mở nhanh trang gốc ({discoverCountry}):</span>
+          <span className="text-slate-500">Mở nhanh trang gốc ({discoverCountry}):</span>
           <a
             href={generateMetaAdLibraryUrl(activeQuery, discoverCountry)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/25 text-blue-200 font-semibold transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-blue-700 font-semibold transition"
           >
             Meta Ad Library <ExternalLink className="w-3 h-3" />
           </a>
@@ -567,7 +557,7 @@ export function AdsView({
             href={generateTikTokCreativeCenterUrl(discoverCountry)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 font-semibold transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-slate-700 font-semibold transition"
           >
             TikTok Top Ads <ExternalLink className="w-3 h-3" />
           </a>
@@ -575,7 +565,7 @@ export function AdsView({
             href={generateGoogleTransparencyUrl(activeQuery, discoverCountry)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/25 text-amber-200 font-semibold transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-800 font-semibold transition"
           >
             Google Transparency <ExternalLink className="w-3 h-3" />
           </a>
@@ -583,7 +573,7 @@ export function AdsView({
             href={generateGoogleTrendsUrl(activeQuery, discoverCountry)}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-200 font-semibold transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-700 font-semibold transition"
           >
             <TrendingUp className="w-3 h-3" /> Google Trends <ExternalLink className="w-3 h-3" />
           </a>
@@ -594,17 +584,17 @@ export function AdsView({
             role="status"
             className={`relative z-10 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
               discoverBanner.tone === 'ok'
-                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-100'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : discoverBanner.tone === 'warn'
-                  ? 'bg-amber-500/15 border-amber-400/30 text-amber-100'
-                  : 'bg-rose-500/20 border-rose-400/35 text-rose-100'
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
             }`}
           >
             <span className="flex items-center gap-2">
               {discoverBanner.tone === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               )}
               {discoverBanner.text}
             </span>
@@ -613,7 +603,7 @@ export function AdsView({
                 href={discoverBanner.fallbackUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold shrink-0"
+                className="crh-btn-secondary px-2.5 py-1 text-[11px] shrink-0"
               >
                 Mở Ad Library <ExternalLink className="w-3 h-3" />
               </a>
@@ -638,8 +628,8 @@ export function AdsView({
           { label: 'Tổng mẫu Ads', value: stats.total, accent: 'text-slate-900', onClick: () => { setOnlyWinning(false); setStatusFilter('ALL'); setEvidenceFilter('ALL'); setSelectedClusterId(null); } },
           { label: 'Đang chạy (Active)', value: stats.active, accent: 'text-emerald-700', onClick: () => setStatusFilter(statusFilter === ObservationStatus.OBSERVED_ACTIVE ? 'ALL' : ObservationStatus.OBSERVED_ACTIVE) },
           { label: 'Winning Ads (≥14 ngày)', value: stats.winning, accent: 'text-amber-600', onClick: () => setOnlyWinning((v) => !v), highlight: onlyWinning },
-          { label: 'Đã AI Bóc tách', value: stats.analyzed, accent: 'text-teal-700' },
-          { label: 'Đã thẩm định', value: stats.verified, accent: 'text-sky-700', onClick: () => setEvidenceFilter(evidenceFilter === EvidenceStatus.VERIFIED ? 'ALL' : EvidenceStatus.VERIFIED) },
+          { label: 'Đã AI Bóc tách', value: stats.analyzed, accent: 'text-coral-600' },
+          { label: 'Đã thẩm định', value: stats.verified, accent: 'text-cerulean-600', onClick: () => setEvidenceFilter(evidenceFilter === EvidenceStatus.VERIFIED ? 'ALL' : EvidenceStatus.VERIFIED) },
         ].map((tile) => (
           <button
             key={tile.label}
@@ -669,7 +659,7 @@ export function AdsView({
               <button
                 type="button"
                 onClick={() => setSelectedClusterId(null)}
-                className="text-[11px] font-bold text-teal-700 hover:underline"
+                className="text-[11px] font-bold text-coral-600 hover:underline"
               >
                 Bỏ lọc cụm (Xem toàn bộ {ads.length} ads)
               </button>
@@ -689,8 +679,8 @@ export function AdsView({
                   onClick={() => setSelectedClusterId(isSelected ? null : cl.clusterId)}
                   className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
                     isSelected
-                      ? 'border-teal-500 bg-teal-50/60 ring-2 ring-teal-500/20'
-                      : 'border-slate-200/90 bg-slate-50/60 hover:border-teal-300 hover:bg-white'
+                      ? 'border-coral-500 bg-coral-50/60 ring-2 ring-coral-500/15'
+                      : 'border-slate-200/90 bg-slate-50/60 hover:border-coral-300 hover:bg-white'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -775,7 +765,7 @@ export function AdsView({
       {/* Empty / Filtered States */}
       {ads.length === 0 ? (
         <div className="crh-card p-12 text-center space-y-3.5">
-          <div className="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200/80 text-teal-600 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-coral-50 border border-coral-200/80 text-coral-600 flex items-center justify-center mx-auto">
             <Megaphone className="w-7 h-7" />
           </div>
           <h3 className="text-base font-bold text-slate-900">
@@ -845,7 +835,7 @@ export function AdsView({
                         </span>
                       )}
                       {ai?.hookScore != null && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-50 text-teal-800 border border-teal-200/80">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-coral-50 text-coral-700 border border-coral-200/80">
                           Hook {ai.hookScore}/100
                         </span>
                       )}
@@ -894,37 +884,37 @@ export function AdsView({
 
                     {ad.benefitClaimed && (
                       <div>
-                        <span className="text-[10px] font-bold text-teal-700 uppercase">Lợi ích tuyên bố:</span>
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase">Lợi ích tuyên bố:</span>
                         <p className="text-slate-600 mt-0.5 leading-relaxed">{ad.benefitClaimed}</p>
                       </div>
                     )}
 
                     {ad.proofMechanism && (
                       <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px]">
-                        <span className="font-bold text-indigo-700">Bằng chứng: </span>
+                        <span className="font-bold text-cerulean-700">Bằng chứng: </span>
                         <span className="text-slate-700">{ad.proofMechanism}</span>
                       </div>
                     )}
 
                     {/* AI Strategic Teardown & Counter-Angles */}
                     {ai && (
-                      <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3 space-y-2">
+                      <div className="rounded-xl border border-coral-200/80 bg-coral-50/50 p-3 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-900 uppercase tracking-wider">
-                            <Sparkles className="w-3 h-3 text-teal-600" />
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-coral-800 uppercase tracking-wider">
+                            <Sparkles className="w-3 h-3 text-coral-500" />
                             Góc đánh AI: {ai.angle}
                           </span>
                           <button
                             type="button"
                             onClick={() => setExpandedAiId(isExpanded ? null : ad.id)}
-                            className="text-[10px] font-bold text-teal-700 hover:underline flex items-center gap-0.5 shrink-0"
+                            className="text-[10px] font-bold text-coral-600 hover:underline flex items-center gap-0.5 shrink-0"
                           >
                             {isExpanded ? 'Thu gọn' : 'Xem đối trọng'}
                             {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                           </button>
                         </div>
                         {isExpanded && (
-                          <div className="space-y-2 pt-1.5 border-t border-teal-200/60 text-[11px]">
+                          <div className="space-y-2 pt-1.5 border-t border-coral-200/60 text-[11px]">
                             {ai.emotionalTrigger && (
                               <p className="text-slate-700">
                                 <strong className="text-slate-900">Động lực cảm xúc:</strong> {ai.emotionalTrigger}
@@ -942,10 +932,10 @@ export function AdsView({
                             )}
                             {ai.counterAngles?.length > 0 && (
                               <div>
-                                <strong className="text-teal-900">3 Góc đánh đối trọng đề xuất:</strong>
+                                <strong className="text-coral-800">3 Góc đánh đối trọng đề xuất:</strong>
                                 <ul className="mt-1 space-y-1">
                                   {ai.counterAngles.map((c, i) => (
-                                    <li key={i} className="p-2 rounded-lg bg-white border border-teal-100 text-slate-800 leading-snug">
+                                    <li key={i} className="p-2 rounded-lg bg-white border border-coral-100 text-slate-800 leading-snug">
                                       {c}
                                     </li>
                                   ))}
@@ -977,7 +967,7 @@ export function AdsView({
                       type="button"
                       disabled={analyzingId === ad.id}
                       onClick={() => handleAiTeardownCard(ad)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 font-semibold transition-colors disabled:opacity-50"
+                      className="crh-btn-coral-soft px-2.5 py-1.5 text-[11px]"
                     >
                       {analyzingId === ad.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -991,7 +981,7 @@ export function AdsView({
                       <button
                         type="button"
                         onClick={() => onLaunchExperimentFromAd(ad)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-slate-800 text-teal-300 font-semibold transition-colors"
+                        className="crh-btn-primary px-2.5 py-1.5 text-[11px]"
                       >
                         <FlaskConical className="w-3 h-3" />
                         Test Campaign
@@ -1012,7 +1002,7 @@ export function AdsView({
                           verifiedBy: ad.verifiedBy || 'Researcher',
                         });
                       }}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-white border border-transparent hover:border-slate-200 transition"
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-coral-600 hover:bg-white border border-transparent hover:border-slate-200 transition"
                     >
                       <ShieldCheck className="w-3.5 h-3.5" />
                     </button>
@@ -1022,7 +1012,7 @@ export function AdsView({
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Mở nguồn Ad Library"
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-white border border-transparent hover:border-slate-200 transition"
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-coral-600 hover:bg-white border border-transparent hover:border-slate-200 transition"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
@@ -1110,7 +1100,7 @@ export function AdsView({
                 type="button"
                 disabled={autoFilling || (!formData.adCopy.trim() && !formData.hookText.trim())}
                 onClick={handleAiAutoFillForm}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[11px] font-bold text-teal-800 disabled:opacity-40 transition"
+                className="crh-btn-coral-soft px-2.5 py-1 text-[11px]"
               >
                 {autoFilling ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
                 AI Tự bóc tách từ Copy
@@ -1172,7 +1162,7 @@ export function AdsView({
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-900"
+              className="flex items-center gap-1.5 text-xs font-semibold text-coral-600 hover:text-coral-700"
             >
               {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               {showAdvanced ? 'Thu gọn phân tích chi tiết' : 'Mở rộng phân tích (Pain Point, Lợi ích, Bằng chứng, Landing Page)'}

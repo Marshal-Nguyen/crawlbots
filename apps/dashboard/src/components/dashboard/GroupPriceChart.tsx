@@ -52,7 +52,7 @@ export function GroupPriceChart({
           type="button"
           onClick={() => setAsTable(!asTable)}
           aria-pressed={asTable}
-          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-teal-700 transition-colors"
+          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-coral-600 transition-colors"
         >
           {asTable ? 'Xem dạng biểu đồ' : 'Xem dạng bảng'}
         </button>

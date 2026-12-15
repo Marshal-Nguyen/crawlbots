@@ -57,7 +57,7 @@ const SIGNAL_BADGE: Record<
   },
   high_aov: {
     label: 'AOV cao',
-    cls: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    cls: 'bg-cerulean-50 text-cerulean-700 border-cerulean-200',
   },
   testing_niche: {
     label: 'Kèo ngách mới',
@@ -225,13 +225,13 @@ export function GoogleAdvertiserIntelPanel({
     <section
       ref={panelRef}
       aria-labelledby="google-adv-intel-title"
-      className="crh-card p-5 sm:p-6 space-y-5 border-teal-200/80"
+      className="crh-card p-5 sm:p-6 space-y-5"
     >
       {/* Header & Input Bar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-100">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-700 text-[10px] font-bold uppercase tracking-wider">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-coral-50 border border-coral-200/80 text-coral-600 text-[10px] font-bold uppercase tracking-wider">
               <Building2 className="w-3 h-3" /> Google Ads Transparency Intel
             </span>
             <span className="text-[11px] text-slate-400">Pháp nhân · Store chị em · Khu vực · Định dạng 7 ngày</span>
@@ -309,7 +309,7 @@ export function GoogleAdvertiserIntelPanel({
                 }}
                 className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition ${
                   query.toLowerCase() === s.domain.toLowerCase()
-                    ? 'bg-teal-50 border-teal-300 text-teal-800 font-semibold'
+                    ? 'bg-coral-50 border-coral-300 text-coral-700 font-semibold'
                     : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -333,27 +333,27 @@ export function GoogleAdvertiserIntelPanel({
       {/* Results Dossier */}
       {dossier && (
         <div className="space-y-5 pt-2">
-          {/* Row 1: Legal Entity Identity + KPI Strip */}
-          <div className="rounded-2xl bg-slate-900 text-white p-5 space-y-4">
+          {/* Row 1: Legal Entity Identity + KPI Strip (Quiet Tonal Bento) */}
+          <div className="crh-card-tonal p-5 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-lg font-extrabold tracking-tight">
+                  <span className="text-lg font-bold tracking-tight text-slate-900">
                     {dossier.advertiser.legalName}
                   </span>
                   {dossier.advertiser.verified && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-[10px] font-bold">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
                       <CheckCircle2 className="w-3 h-3" /> Đã xác minh danh tính
                     </span>
                   )}
-                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 text-[10px] font-mono">
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 text-[10px] font-mono">
                     {dossier.advertiser.id}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 text-[10px]">
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 text-[10px]">
                     Trụ sở: {dossier.advertiser.basedInCountry}
                   </span>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
+                <p className="text-xs text-slate-600 leading-relaxed max-w-3xl">
                   {dossier.insights.summary}
                 </p>
               </div>
@@ -361,26 +361,26 @@ export function GoogleAdvertiserIntelPanel({
                 href={dossier.transparencyUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 text-xs font-bold shrink-0 transition"
+                className="crh-btn-coral-soft px-3.5 py-2 text-xs shrink-0"
               >
                 Mở trang Google Ads <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
 
-            {/* 4 Key Metrics */}
+            {/* 4 Key Metrics (Nested pure-white Dribbble bento tiles) */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Tổng Toàn cầu (Mọi lúc)</div>
-                <div className="text-xl font-extrabold font-mono text-white mt-0.5">
+              <div className="p-3.5 rounded-2xl bg-white border border-slate-200/70">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Tổng Toàn cầu (Mọi lúc)</div>
+                <div className="text-xl font-extrabold font-mono text-slate-900 mt-1 tabular-nums">
                   {dossier.totals.globalAllTimeDisplay}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">tất cả khu vực &amp; định dạng</div>
               </div>
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="p-3.5 rounded-2xl bg-white border border-slate-200/70">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
                   Tại {dossier.primaryCountry} (Mọi lúc)
                 </div>
-                <div className="text-xl font-extrabold font-mono text-teal-300 mt-0.5">
+                <div className="text-xl font-extrabold font-mono text-cerulean-600 mt-1 tabular-nums">
                   {dossier.totals.primaryRegionAllTimeDisplay}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
@@ -389,27 +389,27 @@ export function GoogleAdvertiserIntelPanel({
                     : 'thị trường đang soi'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/30">
-                <div className="text-[10px] uppercase tracking-wider text-amber-200 flex items-center gap-1">
+              <div className="p-3.5 rounded-2xl bg-white border border-coral-200/80">
+                <div className="text-[10px] uppercase tracking-wider text-coral-600 font-semibold flex items-center gap-1">
                   <Flame className="w-3 h-3" /> Đang chạy nóng 7 ngày ({dossier.primaryCountry})
                 </div>
-                <div className="text-xl font-extrabold font-mono text-amber-200 mt-0.5">
+                <div className="text-xl font-extrabold font-mono text-coral-600 mt-1 tabular-nums">
                   {dossier.totals.primaryRegionLast7DaysDisplay}
                 </div>
-                <div className="text-[10px] text-amber-200/80 mt-0.5">
+                <div className="text-[10px] text-slate-500 mt-0.5">
                   {dossier.totals.activeRatioPercent != null
                     ? `~${dossier.totals.activeRatioPercent}% kho ads đang bật`
                     : 'mẫu hiển thị 7 ngày gần nhất'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-200 flex items-center gap-1">
+              <div className="p-3.5 rounded-2xl bg-white border border-emerald-200/80">
+                <div className="text-[10px] uppercase tracking-wider text-emerald-700 font-semibold flex items-center gap-1">
                   <Clock className="w-3 h-3" /> Mẫu Evergreen (≥ 60 ngày)
                 </div>
-                <div className="text-xl font-extrabold font-mono text-emerald-200 mt-0.5">
+                <div className="text-xl font-extrabold font-mono text-emerald-700 mt-1 tabular-nums">
                   {dossier.evergreenHighlights.length}
                 </div>
-                <div className="text-[10px] text-emerald-200/80 mt-0.5">
+                <div className="text-[10px] text-slate-500 mt-0.5">
                   trong top {dossier.hotCreativesLast7Days.length} mẫu đang chạy
                 </div>
               </div>
@@ -417,9 +417,9 @@ export function GoogleAdvertiserIntelPanel({
 
             {/* Detected Sister Brands / Storefronts */}
             {dossier.insights.detectedBrands.length > 0 && (
-              <div className="pt-3 border-t border-white/10 space-y-2">
-                <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
-                  <StoreIcon className="w-3.5 h-3.5 text-teal-300" />
+              <div className="pt-3 border-t border-slate-200/80 space-y-2">
+                <div className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <StoreIcon className="w-3.5 h-3.5 text-coral-500" />
                   Thương hiệu / Storefront phát hiện dưới pháp nhân {dossier.advertiser.legalName}:
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -429,28 +429,28 @@ export function GoogleAdvertiserIntelPanel({
                     return (
                       <div
                         key={`${b.name}-${idx}`}
-                        className="px-3 py-2 rounded-xl bg-white/10 border border-white/15 flex items-center gap-2.5 text-xs"
+                        className="px-3 py-2 rounded-xl bg-white border border-slate-200/80 flex items-center gap-2.5 text-xs"
                       >
                         <div>
-                          <div className="font-bold text-white flex items-center gap-1.5">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
                             <span>{b.name}</span>
                             {cleanDom && (
-                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-teal-200">
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-cerulean-50 text-cerulean-700">
                                 {cleanDom}
                               </span>
                             )}
                           </div>
-                          {b.focus && <div className="text-[10px] text-slate-300 mt-0.5">{b.focus}</div>}
+                          {b.focus && <div className="text-[10px] text-slate-500 mt-0.5">{b.focus}</div>}
                         </div>
                         {cleanDom && onQuickAddSisterStore && (
                           <button
                             type="button"
                             disabled={alreadyInWs || addingDomain === cleanDom}
                             onClick={() => void handleAddSisterStore(cleanDom)}
-                            className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 transition ${
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 transition ${
                               alreadyInWs
-                                ? 'bg-emerald-500/20 text-emerald-200 cursor-default'
-                                : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                                : 'bg-coral-500 hover:bg-coral-600 text-white'
                             }`}
                           >
                             {alreadyInWs
@@ -474,7 +474,7 @@ export function GoogleAdvertiserIntelPanel({
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-teal-600" />
+                  <Layers className="w-3.5 h-3.5 text-coral-500" />
                   Định dạng chạy nóng 7 ngày ({dossier.primaryCountry})
                 </h3>
                 <span className="text-[10px] text-slate-500 font-mono">
@@ -486,9 +486,9 @@ export function GoogleAdvertiserIntelPanel({
                   const Icon = f.format === 'IMAGE' ? ImageIcon : f.format === 'VIDEO' ? Video : FileText;
                   const barColor =
                     f.format === 'IMAGE'
-                      ? 'bg-teal-500'
+                      ? 'bg-coral-500'
                       : f.format === 'VIDEO'
-                        ? 'bg-indigo-500'
+                        ? 'bg-cerulean-500'
                         : 'bg-amber-500';
                   return (
                     <div key={f.format} className="space-y-1">
@@ -521,7 +521,7 @@ export function GoogleAdvertiserIntelPanel({
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                  <Globe2 className="w-3.5 h-3.5 text-teal-600" />
+                  <Globe2 className="w-3.5 h-3.5 text-cerulean-600" />
                   Phân bổ theo Khu vực (7 ngày vs Mọi lúc)
                 </h3>
                 <span className="text-[10px] text-slate-500 font-mono">
@@ -557,13 +557,13 @@ export function GoogleAdvertiserIntelPanel({
 
           {/* Row 3: AI Core Product Lines + Actionable Takeaways */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 p-4 rounded-2xl bg-teal-50/40 border border-teal-200/80 space-y-3">
+            <div className="lg:col-span-2 p-4 rounded-2xl bg-coral-50/40 border border-coral-200/80 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-xs font-extrabold text-teal-950 uppercase tracking-wider flex items-center gap-1.5">
-                  <Target className="w-3.5 h-3.5 text-teal-600" />
+                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5 text-coral-500" />
                   Các dòng sản phẩm chạy chủ lực ({dossier.insights.coreProductLines.length})
                 </h3>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-teal-200 text-teal-700">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-coral-200 text-coral-600">
                   AI: {dossier.insights.provider}
                 </span>
               </div>
@@ -573,7 +573,7 @@ export function GoogleAdvertiserIntelPanel({
                   return (
                     <div
                       key={`${line.name}-${idx}`}
-                      className="p-3 rounded-xl bg-white border border-teal-100 space-y-1.5"
+                      className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-1.5"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 leading-snug">{line.name}</span>
@@ -584,7 +584,7 @@ export function GoogleAdvertiserIntelPanel({
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
-                        <span className="font-semibold text-teal-700">{line.brand}</span>
+                        <span className="font-semibold text-coral-600">{line.brand}</span>
                         <span>·</span>
                         <span className="font-mono">{line.formatFocus}</span>
                         {line.priceOrOffer && line.priceOrOffer !== '—' && (
@@ -611,7 +611,7 @@ export function GoogleAdvertiserIntelPanel({
               <ul className="space-y-2 text-xs text-slate-700">
                 {dossier.insights.actionableTakeaways.map((tip, i) => (
                   <li key={i} className="flex items-start gap-2 leading-relaxed">
-                    <span className="w-4 h-4 rounded-full bg-teal-100 text-teal-800 font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-4 h-4 rounded-full bg-coral-100 text-coral-700 font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                       {i + 1}
                     </span>
                     <span>{tip}</span>
@@ -667,7 +667,7 @@ export function GoogleAdvertiserIntelPanel({
                   return (
                     <div
                       key={c.creativeId}
-                      className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between hover:border-teal-300 transition"
+                      className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between hover:border-coral-300 transition"
                     >
                       <div>
                         <div className="h-36 bg-slate-100 relative flex items-center justify-center overflow-hidden">
@@ -681,7 +681,7 @@ export function GoogleAdvertiserIntelPanel({
                           ) : (
                             <div className="text-center p-3 space-y-1">
                               {c.format === 'VIDEO' ? (
-                                <Video className="w-7 h-7 text-indigo-400 mx-auto" />
+                                <Video className="w-7 h-7 text-cerulean-400 mx-auto" />
                               ) : (
                                 <FileText className="w-7 h-7 text-slate-400 mx-auto" />
                               )}
@@ -708,7 +708,7 @@ export function GoogleAdvertiserIntelPanel({
                             <span>Gần nhất: {formatShortDate(c.lastShownAt)}</span>
                           </div>
                           {c.runningDays != null && (
-                            <div className="text-[10px] font-semibold text-teal-700">
+                            <div className="text-[10px] font-semibold text-coral-600">
                               Thời gian chạy: {c.runningDays} ngày
                             </div>
                           )}
@@ -731,7 +731,7 @@ export function GoogleAdvertiserIntelPanel({
                             className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold transition ${
                               isSaved
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : 'bg-teal-600 hover:bg-teal-700 text-white'
+                                : 'bg-coral-500 hover:bg-coral-600 text-white'
                             }`}
                           >
                             {isSaved ? (

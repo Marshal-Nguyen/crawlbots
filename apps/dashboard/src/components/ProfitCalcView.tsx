@@ -270,12 +270,12 @@ export function ProfitCalcView({
     <div
       className={`relative overflow-hidden rounded-2xl border p-5 flex flex-col justify-between ${
         highlight
-          ? 'bg-gradient-to-b from-teal-50/50 to-white border-teal-500/60 shadow-sm ring-1 ring-teal-500/15'
+          ? 'bg-gradient-to-b from-coral-50/45 to-white border-coral-400/70 shadow-crh-pill ring-1 ring-coral-500/15'
           : 'crh-card'
       }`}
     >
       {highlight && (
-        <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-teal-500 to-emerald-400" />
+        <div aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-coral-500 to-amber-400" />
       )}
       <div className="space-y-4">
         <div className="space-y-1.5 pb-3 border-b border-slate-100">
@@ -303,7 +303,7 @@ export function ProfitCalcView({
             <span className="text-slate-900">Tiền dư trước Ads:</span>
             <span
               className={`font-mono text-sm tabular-nums ${
-                result.preAdContribution > 0 ? 'text-teal-700' : 'text-rose-600'
+                result.preAdContribution > 0 ? 'text-emerald-700' : 'text-rose-600'
               }`}
             >
               {fmtMoney(result.preAdContribution, input.currency)} ({result.preAdMarginPercent}%)
@@ -329,13 +329,13 @@ export function ProfitCalcView({
           <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-[11px]">
             <div className="flex justify-between font-semibold text-slate-800">
               <span>Chạy Ads tối đa (Hòa vốn):</span>
-              <span className="font-mono text-teal-800 font-bold tabular-nums">
+              <span className="font-mono text-coral-600 font-bold tabular-nums">
                 {result.breakEvenCPA > 0 ? `≤ ${fmtMoney(result.breakEvenCPA, input.currency)}` : 'Không có biên'}
               </span>
             </div>
             <div className="flex justify-between font-semibold text-slate-800">
               <span>Chạy Ads để lời {input.targetContributionMarginPercent}%:</span>
-              <span className="font-mono text-indigo-700 font-bold tabular-nums">
+              <span className="font-mono text-cerulean-700 font-bold tabular-nums">
                 {result.targetCPA > 0 ? `≤ ${fmtMoney(result.targetCPA, input.currency)}` : 'Chưa đạt biên'}
               </span>
             </div>
@@ -372,14 +372,14 @@ export function ProfitCalcView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-teal-600" aria-hidden />
+              <Calculator className="w-4 h-4 text-coral-500" aria-hidden />
               Tính nhanh lời / lỗ &amp; ngân sách Ads cho sản phẩm
             </h1>
             <p className="text-xs text-slate-500 max-w-2xl leading-relaxed">
               Chỉ cần nhập <strong className="text-slate-700">Giá bán</strong> và{' '}
               <strong className="text-slate-700">Giá vốn nhập (COGS)</strong> → hệ thống tự tính ngay{' '}
-              <strong className="text-teal-700">mỗi đơn dư bao nhiêu</strong> và{' '}
-              <strong className="text-teal-700">được phép chạy Ads tối đa bao nhiêu tiền / đơn</strong> để không bị lỗ.
+              <strong className="text-coral-600">mỗi đơn dư bao nhiêu</strong> và{' '}
+              <strong className="text-coral-600">được phép chạy Ads tối đa bao nhiêu tiền / đơn</strong> để không bị lỗ.
             </p>
           </div>
 
@@ -393,7 +393,7 @@ export function ProfitCalcView({
                   onChange={(e) => setProductQuery(e.target.value)}
                   placeholder="Tìm nhanh sản phẩm..."
                   aria-label="Tìm nhanh sản phẩm để tính lợi nhuận"
-                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                  className="crh-input pl-8 pr-3 py-1.5 text-xs w-full sm:w-44"
                 />
               </div>
               <select
@@ -401,7 +401,7 @@ export function ProfitCalcView({
                 aria-label="Chọn sản phẩm tham chiếu để tính lợi nhuận"
                 value={currentProduct?.id || ''}
                 onChange={(e) => handleProductSwitch(e.target.value)}
-                className="border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 max-w-xs truncate"
+                className="crh-select px-3 py-1.5 text-xs font-bold text-slate-900 max-w-xs truncate"
               >
                 {currentProduct && !filteredProducts.some((p) => p.id === currentProduct.id) && (
                   <option value={currentProduct.id}>
@@ -420,11 +420,11 @@ export function ProfitCalcView({
 
         {/* Saved Status Bar (Calm & Informative) */}
         {currentProduct && savedScenario && (
-          <div className="px-3.5 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" aria-hidden />
-              <span className="font-semibold text-teal-950">Đã có kịch bản lưu (v{savedScenario.version})</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-teal-200 text-teal-800">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden />
+              <span className="font-semibold text-emerald-950">Đã có kịch bản lưu (v{savedScenario.version})</span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-emerald-200 text-emerald-800">
                 {DATA_MODE_LABELS[savedScenario.dataMode] || 'Người dùng nhập'}
               </span>
               {savedScenario.sourceNote && (
@@ -488,7 +488,7 @@ export function ProfitCalcView({
                 step="0.01"
                 value={input.sellingPrice}
                 onChange={(e) => handleNumericChange('sellingPrice', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                className="crh-input w-full px-3 py-2 font-mono text-sm font-bold text-slate-900"
               />
               <span className="absolute right-3 top-2.5 text-slate-400 font-mono text-xs">{input.currency}</span>
             </div>
@@ -496,7 +496,7 @@ export function ProfitCalcView({
           </div>
 
           {/* Core 2: COGS */}
-          <div className="p-3.5 rounded-xl bg-teal-50/40 border border-teal-200/90 space-y-1.5">
+          <div className="p-3.5 rounded-xl bg-coral-50/45 border border-coral-200/90 space-y-1.5">
             <label htmlFor="uc-cogs" className="block font-bold text-slate-900">
               Giá vốn nhập / sản xuất (COGS) *
             </label>
@@ -508,7 +508,7 @@ export function ProfitCalcView({
                 placeholder="VD: 8.50"
                 value={input.productCostCOGS ?? ''}
                 onChange={(e) => handleNumericChange('productCostCOGS', e.target.value)}
-                className="w-full px-3 py-2 border border-teal-400 rounded-xl bg-white font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                className="crh-input w-full px-3 py-2 border-coral-300 font-mono text-sm font-bold text-slate-900"
               />
               <span className="absolute right-3 top-2.5 text-slate-400 font-mono text-xs">{input.currency}</span>
             </div>
@@ -517,21 +517,21 @@ export function ProfitCalcView({
               <button
                 type="button"
                 onClick={() => applyQuickEstimate(0.35, 'POD ~35% giá bán', 4.5)}
-                className="px-1.5 py-0.5 rounded bg-white hover:bg-teal-50 border border-teal-200 text-[10px] font-semibold text-teal-800"
+                className="px-1.5 py-0.5 rounded bg-white hover:bg-coral-50 border border-coral-200 text-[10px] font-semibold text-coral-700"
               >
                 POD 35%
               </button>
               <button
                 type="button"
                 onClick={() => applyQuickEstimate(0.3, 'Dropship ~30% giá bán', 4.0)}
-                className="px-1.5 py-0.5 rounded bg-white hover:bg-teal-50 border border-teal-200 text-[10px] font-semibold text-teal-800"
+                className="px-1.5 py-0.5 rounded bg-white hover:bg-coral-50 border border-coral-200 text-[10px] font-semibold text-coral-700"
               >
                 Dropship 30%
               </button>
               <button
                 type="button"
                 onClick={() => applyQuickEstimate(0.25, 'Nhập sỉ ~25% giá bán', 3.5)}
-                className="px-1.5 py-0.5 rounded bg-white hover:bg-teal-50 border border-teal-200 text-[10px] font-semibold text-teal-800"
+                className="px-1.5 py-0.5 rounded bg-white hover:bg-coral-50 border border-coral-200 text-[10px] font-semibold text-coral-700"
               >
                 Nhập sỉ 25%
               </button>
@@ -550,7 +550,7 @@ export function ProfitCalcView({
                 step="0.01"
                 value={input.outboundShippingCost}
                 onChange={(e) => handleNumericChange('outboundShippingCost', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                className="crh-input w-full px-3 py-2 font-mono text-sm text-slate-900"
               />
               <span className="absolute right-3 top-2.5 text-slate-400 font-mono text-xs">{input.currency}</span>
             </div>
@@ -570,7 +570,7 @@ export function ProfitCalcView({
                 placeholder="Tùy chọn..."
                 value={input.expectedCPA ?? ''}
                 onChange={(e) => handleNumericChange('expectedCPA', e.target.value)}
-                className="w-full pl-3 pr-12 py-2 border border-slate-300 rounded-xl bg-white font-mono text-sm font-bold text-indigo-700 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                className="crh-input w-full pl-3 pr-12 py-2 font-mono text-sm font-bold text-cerulean-700"
               />
               <span className="absolute right-3 top-2.5 text-slate-400 font-mono text-xs">{input.currency}</span>
             </div>
@@ -583,7 +583,7 @@ export function ProfitCalcView({
           <button
             type="button"
             onClick={() => setShowAdvancedCosts((v) => !v)}
-            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-teal-700 transition"
+            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-coral-600 transition"
           >
             {showAdvancedCosts ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             {showAdvancedCosts ? 'Thu gọn chi phí nâng cao' : 'Mở chi phí nâng cao (Ship thu khách, Kho 3PL, Bao bì, Phí cổng TT, Tỷ lệ hoàn)'}
@@ -655,7 +655,7 @@ export function ProfitCalcView({
                     step="1"
                     value={input.targetContributionMarginPercent}
                     onChange={(e) => handleNumericChange('targetContributionMarginPercent', e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono font-bold text-teal-700"
+                    className="crh-input w-full px-3 py-1.5 font-mono font-bold text-coral-600"
                   />
                   <span className="absolute right-3 top-1.5 text-slate-400">%</span>
                 </div>
@@ -760,14 +760,14 @@ export function ProfitCalcView({
         </div>
 
         {!hasCogs ? (
-          <div className="p-5 rounded-2xl bg-teal-50/60 border border-teal-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="p-5 rounded-2xl bg-coral-50/60 border border-coral-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
-              <Sparkles className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" aria-hidden />
+              <Sparkles className="w-5 h-5 text-coral-500 shrink-0 mt-0.5" aria-hidden />
               <div className="space-y-1 text-xs">
-                <div className="font-bold text-teal-950">
+                <div className="font-bold text-slate-900">
                   Nhập Giá vốn (COGS) ở ô trên để xem ngay tiền lời và ngân sách Ads tối đa
                 </div>
-                <p className="text-teal-800/90">
+                <p className="text-slate-600">
                   Chưa có báo giá xưởng? Bấm 1 trong 3 nút <strong>POD 35%</strong>, <strong>Dropship 30%</strong> hoặc <strong>Nhập sỉ 25%</strong> để chạy thử ngay con số tham khảo.
                 </p>
               </div>
@@ -785,11 +785,11 @@ export function ProfitCalcView({
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
               <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase">
                 <span>Tiền dư trước Ads / đơn</span>
-                <Wallet className="w-4 h-4 text-teal-600" aria-hidden />
+                <Wallet className="w-4 h-4 text-coral-500" aria-hidden />
               </div>
               <div
                 className={`text-2xl font-extrabold font-mono tabular-nums ${
-                  base.preAdContribution > 0 ? 'text-teal-800' : 'text-rose-600'
+                  base.preAdContribution > 0 ? 'text-slate-900' : 'text-rose-600'
                 }`}
               >
                 {fmtMoney(base.preAdContribution, input.currency)}
@@ -829,15 +829,15 @@ export function ProfitCalcView({
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200/80 space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-bold text-indigo-800 uppercase">
+            <div className="p-4 rounded-2xl bg-cerulean-50/60 border border-cerulean-200/80 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-cerulean-800 uppercase">
                 <span>CPA để lời {input.targetContributionMarginPercent}%</span>
-                <Target className="w-4 h-4 text-indigo-600" aria-hidden />
+                <Target className="w-4 h-4 text-cerulean-600" aria-hidden />
               </div>
-              <div className="text-2xl font-extrabold font-mono text-indigo-900 tabular-nums">
+              <div className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums">
                 {base.targetCPA > 0 ? `≤ ${fmtMoney(base.targetCPA, input.currency)}` : 'Chưa đủ biên'}
               </div>
-              <p className="text-[11px] text-indigo-800/80">
+              <p className="text-[11px] text-cerulean-800/80">
                 ROAS mục tiêu: <strong>{base.targetROAS !== null ? `${base.targetROAS}x` : '—'}</strong>
               </p>
             </div>

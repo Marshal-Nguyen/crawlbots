@@ -73,7 +73,7 @@ export function ProductCombobox({
         id={id}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:border-teal-500 text-left text-xs transition-colors"
+        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:border-coral-400 text-left text-xs transition-colors"
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {selected?.imageUrl ? (
@@ -90,7 +90,7 @@ export function ProductCombobox({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-slate-900 truncate">{selected.title}</span>
                 {selected.salePrice != null && (
-                  <span className="font-mono text-[10px] font-bold text-teal-700 shrink-0 tabular-nums">
+                  <span className="font-mono text-[10px] font-bold text-coral-600 shrink-0 tabular-nums">
                     {formatPrice(selected.salePrice, selected.currency)} {selected.currency}
                   </span>
                 )}
@@ -136,7 +136,7 @@ export function ProductCombobox({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={`${placeholder} (${products.length.toLocaleString('en-US')} SP)`}
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-teal-600"
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-coral-500"
               />
             </div>
           </div>
@@ -151,7 +151,7 @@ export function ProductCombobox({
                   setQuery('');
                 }}
                 className={`w-full px-3 py-2 text-left text-xs hover:bg-slate-50 ${
-                  !value ? 'bg-teal-50/70 font-semibold text-teal-800' : 'text-slate-500'
+                  !value ? 'bg-coral-50 font-semibold text-coral-700' : 'text-slate-500'
                 }`}
               >
                 {emptyLabel}
@@ -174,7 +174,7 @@ export function ProductCombobox({
                       setQuery('');
                     }}
                     className={`w-full px-3 py-2 flex items-center gap-2.5 text-left text-xs hover:bg-slate-50 transition-colors ${
-                      isSelected ? 'bg-teal-50/80' : ''
+                      isSelected ? 'bg-coral-50' : ''
                     }`}
                   >
                     {p.imageUrl ? (
@@ -189,7 +189,7 @@ export function ProductCombobox({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className={`truncate ${isSelected ? 'font-bold text-teal-900' : 'font-semibold text-slate-900'}`}>
+                      <div className={`truncate ${isSelected ? 'font-bold text-coral-700' : 'font-semibold text-slate-900'}`}>
                         {p.title}
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
