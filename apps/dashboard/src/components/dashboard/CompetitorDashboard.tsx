@@ -1435,7 +1435,7 @@ export function CompetitorDashboard({
           {/* 3. Physical Folder-Tabbed Intelligence Table (Dribbble floating white folder tab on studio canvas) */}
           <section className="space-y-0">
             {/* Folder Tab Row sitting directly on the #ECEEF2 studio canvas */}
-            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 px-1">
+            <div className="flex flex-col 2xl:flex-row 2xl:items-end 2xl:justify-between gap-2 px-1">
               <div className="flex items-end gap-1 min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {(
                   [

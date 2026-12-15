@@ -1130,7 +1130,7 @@ export function NicheRadarView({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
             <button
               type="button"
               onClick={() => openHunter(null)}
@@ -2271,20 +2271,20 @@ export function NicheRadarView({
                     setPage(1);
                   }}
                   aria-pressed={active}
-                  className={`px-4 py-2.5 text-left transition-colors flex items-center justify-between gap-2 ${
+                  className={`px-3 sm:px-4 py-2.5 text-left transition-colors flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 min-w-0 ${
                     active
                       ? 'bg-coral-50/70 shadow-[inset_0_-2px_0_0_#e24d2e]'
                       : 'hover:bg-[var(--crh-surface-tonal)]'
                   }`}
                 >
                   <div className="min-w-0">
-                    <dt className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--crh-ink-secondary)] truncate">
+                    <dt className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--crh-ink-secondary)] max-w-full">
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${card.dot}`} aria-hidden />
                       <span className="truncate">{card.title}</span>
                     </dt>
                     <dd className="text-[10px] font-mono text-[var(--crh-ink-muted)] truncate">{card.desc}</dd>
                   </div>
-                  <dd className="text-lg font-extrabold font-mono tabular-nums text-[var(--crh-ink)] shrink-0">
+                  <dd className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-[var(--crh-ink)] shrink-0">
                     {card.count.toLocaleString('en-US')}
                   </dd>
                 </button>

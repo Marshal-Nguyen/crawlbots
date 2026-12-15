@@ -189,13 +189,14 @@ export function Header({
           </button>
 
           <div ref={searchBoxRef} className="relative flex-1 min-w-0">
-            <div className="relative flex items-center">
+            <div className="relative flex items-center min-w-0">
               <span className="pointer-events-none absolute left-1.5 w-7 h-7 rounded-full bg-[var(--crh-surface)] shadow-xs flex items-center justify-center text-[var(--crh-ink-muted)]">
                 <Search className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />
               </span>
               <input
                 ref={searchInputRef}
-                type="search"
+                type="text"
+                role="searchbox"
                 aria-label="Tìm nhanh sản phẩm, store, ngách hoặc quảng cáo"
                 placeholder="Tìm sản phẩm, store, ngách..."
                 value={searchQuery}
@@ -211,7 +212,7 @@ export function Header({
                     setSearchOpen(false);
                   }
                 }}
-                className="w-full h-10 pl-10 pr-12 rounded-full bg-[var(--crh-surface)]/80 hover:bg-[var(--crh-surface)] focus:bg-[var(--crh-surface)] border border-[var(--crh-border)] focus:border-coral-400 text-xs text-[var(--crh-ink)] placeholder:text-[var(--crh-ink-muted)] shadow-xs focus:outline-none focus:ring-2 focus:ring-coral-500/15 transition-[background-color,border-color,box-shadow] duration-150"
+                className="w-full min-w-0 h-10 pl-10 pr-9 sm:pr-12 rounded-full bg-[var(--crh-surface)]/80 hover:bg-[var(--crh-surface)] focus:bg-[var(--crh-surface)] border border-[var(--crh-border)] focus:border-coral-400 text-xs text-[var(--crh-ink)] placeholder:text-[var(--crh-ink-muted)] shadow-xs focus:outline-none focus:ring-2 focus:ring-coral-500/15 transition-[background-color,border-color,box-shadow] duration-150"
               />
               {searchQuery ? (
                 <button
@@ -443,7 +444,7 @@ export function Header({
           )}
 
           {/* Workspace Switcher Pill */}
-          <div className="flex items-center gap-1.5 bg-[var(--crh-surface)] px-3 h-9 rounded-full shadow-crh-pill min-w-0 overflow-hidden max-w-[165px] sm:max-w-[235px]">
+          <div className="flex items-center gap-1.5 bg-[var(--crh-surface)] px-2.5 sm:px-3 h-9 rounded-full shadow-crh-pill min-w-0 overflow-hidden max-w-[136px] sm:max-w-[235px]">
             <Layers className="w-3.5 h-3.5 text-coral-500 shrink-0" strokeWidth={1.8} aria-hidden />
             <select
               id="workspace-switcher"
