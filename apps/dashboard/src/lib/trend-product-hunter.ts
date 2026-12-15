@@ -350,7 +350,7 @@ export function scoreTrendProduct(params: {
 async function serperSearch(
   serperKey: string,
   payload: Record<string, unknown>,
-  endpoint: 'search' | 'shopping' | 'autocomplete' = 'search'
+  endpoint: 'search' | 'shopping' | 'autocomplete' | 'images' = 'search'
 ): Promise<any | null> {
   try {
     const res = await fetch(`https://google.serper.dev/${endpoint}`, {
@@ -364,6 +364,31 @@ async function serperSearch(
   } catch {
     return null;
   }
+}
+
+async function lookupSerperProductThumbnail(
+  serperKey: string,
+  query: string,
+  country: string,
+  preferredHostSubstring?: string
+): Promise<string | undefined> {
+  const data = await serperSearch(
+    serperKey,
+    { q: query, gl: country.toLowerCase(), num: 5 },
+    'images'
+  );
+  const images: any[] = Array.isArray(data?.images) ? data.images : [];
+  if (images.length === 0) return undefined;
+  if (preferredHostSubstring) {
+    const matched = images.find((im) =>
+      String(im?.imageUrl || im?.link || '').toLowerCase().includes(preferredHostSubstring.toLowerCase())
+    );
+    if (matched) {
+      const candidate = sanitizePublicHttpUrl(matched.imageUrl) || sanitizePublicHttpUrl(matched.thumbnailUrl);
+      if (candidate) return candidate;
+    }
+  }
+  return sanitizePublicHttpUrl(images[0]?.imageUrl) || sanitizePublicHttpUrl(images[0]?.thumbnailUrl);
 }
 
 async function tavilySearch(tavilyKey: string, query: string, maxResults = 8): Promise<Array<{ title?: string; url?: string; content?: string }>> {
@@ -521,6 +546,7 @@ async function collectEtsyTrendingProducts(params: {
       u.searchParams.set('keywords', params.keyword);
       u.searchParams.set('limit', '12');
       u.searchParams.set('sort_on', 'score');
+      u.searchParams.set('includes', 'Images');
       const res = await fetch(u.toString(), {
         headers: { 'x-api-key': params.etsyApiKey },
         signal: AbortSignal.timeout(7500),
@@ -568,6 +594,9 @@ async function collectEtsyTrendingProducts(params: {
             salePrice: priceAmt,
             originalPrice: null,
             currency: cur,
+            imageUrl:
+              sanitizePublicHttpUrl(item?.images?.[0]?.url_570xN) ||
+              sanitizePublicHttpUrl(item?.images?.[0]?.url_fullxfull),
             category: classifyProductGroup(String(item?.title || ''), ''),
             rating: null,
             reviewCount: favs,
@@ -584,9 +613,9 @@ async function collectEtsyTrendingProducts(params: {
     }
   }
 
-  // Live Serper fallback: query BOTH top proven listings AND recent 30-day breakout listings
+  // Live Serper fallback: query BOTH top proven listings, recent 30-day breakout listings, AND image index
   if (params.serperApiKey) {
-    const [topData, freshData] = await Promise.all([
+    const [topData, freshData, imgData] = await Promise.all([
       serperSearch(params.serperApiKey, {
         q: `site:etsy.com/listing "${params.keyword}"`,
         gl: params.country.toLowerCase(),
@@ -598,7 +627,25 @@ async function collectEtsyTrendingProducts(params: {
         tbs: 'qdr:m',
         num: 6,
       }),
+      serperSearch(
+        params.serperApiKey,
+        {
+          q: `site:etsy.com/listing "${params.keyword}"`,
+          gl: params.country.toLowerCase(),
+          num: 20,
+        },
+        'images'
+      ),
     ]);
+
+    const etsyImageById = new Map<string, string>();
+    for (const im of Array.isArray(imgData?.images) ? imgData.images : []) {
+      const m = String(im?.link || '').match(/\/listing\/(\d+)/i);
+      const url = sanitizePublicHttpUrl(im?.imageUrl) || sanitizePublicHttpUrl(im?.thumbnailUrl);
+      if (m?.[1] && url && !etsyImageById.has(m[1])) {
+        etsyImageById.set(m[1], url);
+      }
+    }
 
     const ingestOrganic = (items: any[], isRecentBatch: boolean) => {
       items.forEach((item, idx) => {
@@ -651,6 +698,10 @@ async function collectEtsyTrendingProducts(params: {
           salePrice: parsedPrice.amount,
           originalPrice: null,
           currency: parsedPrice.currency,
+          imageUrl:
+            sanitizePublicHttpUrl(item?.imageUrl) ||
+            sanitizePublicHttpUrl(item?.thumbnailUrl) ||
+            etsyImageById.get(lid),
           category: classifyProductGroup(String(item?.title || ''), ''),
           rating,
           reviewCount,
@@ -664,7 +715,19 @@ async function collectEtsyTrendingProducts(params: {
 
     ingestOrganic(Array.isArray(freshData?.organic) ? freshData.organic : [], true);
     ingestOrganic(Array.isArray(topData?.organic) ? topData.organic : [], false);
-    return out.slice(0, 10);
+    const picked = out.slice(0, 10);
+    const serperKey = params.serperApiKey;
+    const missingEtsyItems = picked.filter((it) => !it.imageUrl).slice(0, 4);
+    await Promise.all(
+      missingEtsyItems.map(async (item) => {
+        const m = item.url.match(/\/listing\/(\d+)/i);
+        const query = m?.[1]
+          ? `site:etsy.com "${m[1]}"`
+          : `site:etsy.com/listing "${item.title.slice(0, 60)}"`;
+        item.imageUrl = await lookupSerperProductThumbnail(serperKey, query, params.country, 'etsystatic.com');
+      })
+    );
+    return picked;
   }
 
   if (params.tavilyApiKey) {
@@ -921,8 +984,78 @@ async function collectAmazonAndShoppingProducts(params: {
   const amazonHost = AMAZON_HOST_BY_COUNTRY[params.country] || 'amazon.com';
   const seenAsins = new Set<string>();
 
-  if (params.serperApiKey) {
-    const [amzData, shopData] = await Promise.all([
+  // Run Amazon (preferring SerpApi engine=amazon for rich thumbnails + exact prices + bought_last_month,
+  // falling back to Serper organic + /images) IN PARALLEL with Google Shopping (Serper shopping).
+  const fetchAmazonViaSerpApi = async (): Promise<DiscoveredTrendProduct[]> => {
+    if (!params.serpApiKey) return [];
+    try {
+      const u = new URL('https://serpapi.com/search.json');
+      u.searchParams.set('engine', 'amazon');
+      u.searchParams.set('amazon_domain', amazonHost);
+      u.searchParams.set('k', params.keyword);
+      u.searchParams.set('api_key', params.serpApiKey);
+      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(13000) });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const rows: any[] = Array.isArray(data?.organic_results) ? data.organic_results : [];
+      const amzOut: DiscoveredTrendProduct[] = [];
+      rows.slice(0, 6).forEach((r, idx) => {
+        const asin = String(r?.asin || '').trim().toUpperCase();
+        if (asin) {
+          if (seenAsins.has(asin)) return;
+          seenAsins.add(asin);
+        }
+        const link = sanitizePublicHttpUrl(asin ? `https://www.${amazonHost}/dp/${asin}` : r?.link_clean || r?.link);
+        if (!link) return;
+        const price = parsePriceFromSnippet(r?.extracted_price ?? r?.price, params.defaultCurrency);
+        const rating = typeof r?.rating === 'number' ? r.rating : null;
+        const reviewCount = typeof r?.reviews === 'number' ? r.reviews : null;
+        const bought = typeof r?.bought_last_month === 'string' ? r.bought_last_month : null;
+        const badges = [bought, r?.bestseller ? 'Amazon Best Seller' : null].filter((b): b is string => !!b);
+        const { trendScore, trendTier } = scoreTrendProduct({
+          sourcePlatform: 'amazon',
+          rating,
+          reviewCount,
+          hasBestsellerBadge: !!r?.bestseller,
+          hasVelocityBadge: !!bought,
+          position: idx + 1,
+        });
+        amzOut.push({
+          id: makeProductId('amazon', link),
+          title: cleanProductTitle(String(r?.title || `Amazon ${asin}`)),
+          url: link,
+          domain: amazonHost,
+          storeName: 'Amazon',
+          sourcePlatform: 'amazon',
+          salePrice: price.amount,
+          originalPrice: null,
+          currency: price.currency,
+          imageUrl: sanitizePublicHttpUrl(r?.thumbnail),
+          category: classifyProductGroup(String(r?.title || ''), ''),
+          rating,
+          reviewCount,
+          badges,
+          trendScore,
+          trendTier,
+          reasonVi:
+            [
+              bought ? `Doanh số: ${bought}` : null,
+              rating ? `${rating}★` : null,
+              reviewCount ? `${reviewCount.toLocaleString('en-US')} đánh giá` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || `Amazon Top #${idx + 1}`,
+        });
+      });
+      return amzOut;
+    } catch {
+      return [];
+    }
+  };
+
+  const fetchAmazonViaSerperFallback = async (): Promise<DiscoveredTrendProduct[]> => {
+    if (!params.serperApiKey) return [];
+    const [amzData, amzImgData] = await Promise.all([
       serperSearch(params.serperApiKey, {
         q: `site:${amazonHost} "${params.keyword}" ("/dp/" OR "bought in past month" OR "Best Seller")`,
         gl: params.country.toLowerCase(),
@@ -931,15 +1064,25 @@ async function collectAmazonAndShoppingProducts(params: {
       serperSearch(
         params.serperApiKey,
         {
-          q: params.keyword,
+          q: `site:${amazonHost} "${params.keyword}"`,
           gl: params.country.toLowerCase(),
-          num: 8,
+          num: 15,
         },
-        'shopping'
+        'images'
       ),
     ]);
 
+    const amzImgByAsin = new Map<string, string>();
+    for (const im of Array.isArray(amzImgData?.images) ? amzImgData.images : []) {
+      const m = String(im?.link || '').match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
+      const url = sanitizePublicHttpUrl(im?.imageUrl) || sanitizePublicHttpUrl(im?.thumbnailUrl);
+      if (m?.[1] && url && !amzImgByAsin.has(m[1].toUpperCase())) {
+        amzImgByAsin.set(m[1].toUpperCase(), url);
+      }
+    }
+
     const amzOrganic: any[] = Array.isArray(amzData?.organic) ? amzData.organic : [];
+    const amzOut: DiscoveredTrendProduct[] = [];
     amzOrganic.forEach((item, idx) => {
       const rawUrl = String(item?.link || '').trim();
       const asinMatch = rawUrl.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
@@ -975,7 +1118,7 @@ async function collectAmazonAndShoppingProducts(params: {
         reviewCount !== null ? `${reviewCount.toLocaleString('en-US')} đánh giá` : null,
       ].filter(Boolean);
 
-      out.push({
+      amzOut.push({
         id: makeProductId('amazon', cleanUrl),
         title: cleanProductTitle(String(item?.title || `Amazon ${asin}`)),
         url: cleanUrl,
@@ -985,6 +1128,10 @@ async function collectAmazonAndShoppingProducts(params: {
         salePrice: parsedPrice.amount,
         originalPrice: null,
         currency: parsedPrice.currency,
+        imageUrl:
+          sanitizePublicHttpUrl(item?.imageUrl) ||
+          sanitizePublicHttpUrl(item?.thumbnailUrl) ||
+          amzImgByAsin.get(asin),
         category: classifyProductGroup(String(item?.title || ''), ''),
         rating,
         reviewCount,
@@ -995,8 +1142,35 @@ async function collectAmazonAndShoppingProducts(params: {
       });
     });
 
+    const serperKey = params.serperApiKey;
+    const trimmed = amzOut.slice(0, 6);
+    const missingAmz = trimmed.filter((it) => !it.imageUrl).slice(0, 3);
+    await Promise.all(
+      missingAmz.map(async (item) => {
+        const asinMatch = item.url.match(/\/dp\/([A-Z0-9]{10})/i);
+        const query = asinMatch?.[1]
+          ? `site:${amazonHost} "${asinMatch[1]}"`
+          : `site:${amazonHost} "${item.title.slice(0, 56)}"`;
+        item.imageUrl = await lookupSerperProductThumbnail(serperKey, query, params.country, 'media-amazon.com');
+      })
+    );
+    return trimmed;
+  };
+
+  const fetchGoogleShopping = async (): Promise<DiscoveredTrendProduct[]> => {
+    if (!params.serperApiKey) return [];
+    const shopData = await serperSearch(
+      params.serperApiKey,
+      {
+        q: params.keyword,
+        gl: params.country.toLowerCase(),
+        num: 8,
+      },
+      'shopping'
+    );
     const shoppingRows: any[] = Array.isArray(shopData?.shopping) ? shopData.shopping : [];
     const seenShopTitles = new Set<string>();
+    const shopOut: DiscoveredTrendProduct[] = [];
     shoppingRows.slice(0, 6).forEach((item, idx) => {
       const title = cleanProductTitle(String(item?.title || ''));
       const link = sanitizePublicHttpUrl(item?.link);
@@ -1022,7 +1196,7 @@ async function collectAmazonAndShoppingProducts(params: {
         position: idx + 1,
       });
 
-      out.push({
+      shopOut.push({
         id: makeProductId('google_shopping', `${sourceMerchant}:${title}`),
         title,
         url: link,
@@ -1049,59 +1223,16 @@ async function collectAmazonAndShoppingProducts(params: {
         reasonVi: `Google Shopping #${idx + 1} (${sourceMerchant})${rating ? ` · ${rating}★` : ''}${reviewCount ? ` (${reviewCount.toLocaleString('en-US')} đánh giá)` : ''}`,
       });
     });
-  } else if (params.serpApiKey) {
-    try {
-      const u = new URL('https://serpapi.com/search.json');
-      u.searchParams.set('engine', 'amazon');
-      u.searchParams.set('amazon_domain', amazonHost);
-      u.searchParams.set('k', params.keyword);
-      u.searchParams.set('api_key', params.serpApiKey);
-      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(13000) });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        const rows: any[] = Array.isArray(data?.organic_results) ? data.organic_results : [];
-        rows.slice(0, 6).forEach((r, idx) => {
-          const asin = String(r?.asin || '').trim();
-          const link = sanitizePublicHttpUrl(asin ? `https://www.${amazonHost}/dp/${asin}` : r?.link_clean || r?.link);
-          if (!link) return;
-          const price = parsePriceFromSnippet(r?.extracted_price ?? r?.price, params.defaultCurrency);
-          const rating = typeof r?.rating === 'number' ? r.rating : null;
-          const reviewCount = typeof r?.reviews === 'number' ? r.reviews : null;
-          const bought = typeof r?.bought_last_month === 'string' ? r.bought_last_month : null;
-          const badges = [bought, r?.bestseller ? 'Best Seller' : null].filter((b): b is string => !!b);
-          const { trendScore, trendTier } = scoreTrendProduct({
-            sourcePlatform: 'amazon',
-            rating,
-            reviewCount,
-            hasBestsellerBadge: !!r?.bestseller,
-            hasVelocityBadge: !!bought,
-            position: idx + 1,
-          });
-          out.push({
-            id: makeProductId('amazon', link),
-            title: cleanProductTitle(String(r?.title || `Amazon ${asin}`)),
-            url: link,
-            domain: amazonHost,
-            storeName: 'Amazon',
-            sourcePlatform: 'amazon',
-            salePrice: price.amount,
-            originalPrice: null,
-            currency: price.currency,
-            imageUrl: sanitizePublicHttpUrl(r?.thumbnail),
-            category: classifyProductGroup(String(r?.title || ''), ''),
-            rating,
-            reviewCount,
-            badges,
-            trendScore,
-            trendTier,
-            reasonVi: [bought, rating ? `${rating}★` : null, reviewCount ? `${reviewCount} reviews` : null].filter(Boolean).join(' · ') || `Amazon #${idx + 1}`,
-          });
-        });
-      }
-    } catch {
-      // Ignore
-    }
-  }
+    return shopOut;
+  };
+
+  const fetchAmazon = async (): Promise<DiscoveredTrendProduct[]> => {
+    const primary = await fetchAmazonViaSerpApi();
+    return primary.length > 0 ? primary : fetchAmazonViaSerperFallback();
+  };
+
+  const [amzItems, shoppingItems] = await Promise.all([fetchAmazon(), fetchGoogleShopping()]);
+  out.push(...amzItems, ...shoppingItems);
 
   return out;
 }
