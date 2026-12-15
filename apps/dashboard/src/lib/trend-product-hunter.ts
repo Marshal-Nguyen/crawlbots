@@ -1121,14 +1121,14 @@ async function collectTikTokTrendingSignals(params: {
 
   if (params.apifyApiToken) {
     try {
-      const apifyUrl = 'https://api.apify.com/v2/acts/clockworks~free-tiktok-scraper/run-sync-get-dataset-items?timeout=12';
+      const apifyUrl = 'https://api.apify.com/v2/acts/clockworks~free-tiktok-scraper/run-sync-get-dataset-items?timeout=25';
       const res = await fetch(apifyUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${params.apifyApiToken}`,
         },
-        signal: AbortSignal.timeout(13000),
+        signal: AbortSignal.timeout(28000),
         body: JSON.stringify({
           searchQueries: [params.keyword],
           resultsPerPage: 6,
@@ -1145,9 +1145,12 @@ async function collectTikTokTrendingSignals(params: {
             seenUrls.add(rawUrl);
             const diggCount = typeof it?.diggCount === 'number' ? it.diggCount : null;
             const playCount = typeof it?.playCount === 'number' ? it.playCount : null;
+            const isShop = Boolean(it?.hasTikTokShopProduct);
+            const isSponsored = Boolean(it?.isAd || it?.isSponsored);
             const author = String(it?.authorMeta?.name || 'TikTok').trim();
             const text = cleanProductTitle(String(it?.text || `TikTok Viral · ${params.keyword}`));
-            const badges = ['TikTok Apify Live'];
+            const badges = [isShop ? 'TikTok Shop ✓' : 'TikTok Apify Live'];
+            if (isSponsored) badges.push('TikTok Ads ✓');
             if (playCount) badges.push(`${playCount.toLocaleString('en-US')} views`);
             if (diggCount) badges.push(`${diggCount.toLocaleString('en-US')} tim`);
             const { trendScore, trendTier } = scoreTrendProduct({
@@ -1155,7 +1158,8 @@ async function collectTikTokTrendingSignals(params: {
               isRecent30d: true,
               rating: null,
               reviewCount: diggCount,
-              hasVelocityBadge: (playCount || 0) >= 20_000 || (diggCount || 0) >= 1_000,
+              hasBestsellerBadge: isShop && isSponsored,
+              hasVelocityBadge: isShop || (playCount || 0) >= 20_000 || (diggCount || 0) >= 1_000,
               position: idx + 1,
             });
             out.push({

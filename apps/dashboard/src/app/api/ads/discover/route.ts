@@ -23,11 +23,15 @@ async function POSTHandler(req: Request) {
       return apiError('VALIDATION_ERROR', 'Nhập tên thương hiệu, domain hoặc từ khóa sản phẩm (>= 2 ký tự).', 400);
     }
 
-    // Reuse workspace's UI-saved Meta Ad Library token or connected Meta Ads token if present
-    let metaAccessToken: string | null =
+    // Reuse workspace's UI-saved Meta Ad Library token, Apify token, or connected Meta Ads token if present
+    let [metaAccessToken, apifyApiToken] = await Promise.all([
       platform === 'meta'
-        ? await resolveWorkspaceIntegrationKey(workspaceId, 'META_AD_LIBRARY_ACCESS_TOKEN')
-        : null;
+        ? resolveWorkspaceIntegrationKey(workspaceId, 'META_AD_LIBRARY_ACCESS_TOKEN')
+        : Promise.resolve(null),
+      platform === 'meta'
+        ? resolveWorkspaceIntegrationKey(workspaceId, 'APIFY_API_TOKEN')
+        : Promise.resolve(null),
+    ]);
     if (!metaAccessToken && platform === 'meta') {
       try {
         const [conn] = await getSql()`SELECT encrypted_token FROM crh_connections WHERE workspace_id=${workspaceId} AND source='meta_ads'`;
@@ -35,7 +39,7 @@ async function POSTHandler(req: Request) {
           metaAccessToken = decryptAdToken(conn.encrypted_token);
         }
       } catch {
-        // Fallback cleanly to public Playwright collector
+        // Fallback cleanly to Apify or public Playwright collector
       }
     }
 
@@ -45,6 +49,7 @@ async function POSTHandler(req: Request) {
       country,
       limit,
       metaAccessToken,
+      apifyApiToken,
     });
 
     const actor = currentUser()?.name || 'Ad Discovery Collector';

@@ -13,6 +13,7 @@ import {
   type DiscoveredTrendProduct,
 } from '../apps/dashboard/src/lib/trend-product-hunter';
 import { cleanHost } from '../apps/dashboard/src/lib/niche-discovery';
+import { normalizeApifyMetaAdItems } from '../apps/dashboard/src/lib/ad-library-collector';
 
 describe('Trend Product Hunter & Ad Velocity Upgrade', () => {
   it('registers pluggable API keys for Etsy, SerpApi Google Trends, and Apify cleanly', () => {
@@ -262,5 +263,39 @@ describe('Trend Product Hunter & Ad Velocity Upgrade', () => {
     expect(brief.priceSweetSpot.median).toBe(24.99);
     expect(brief.topProductFormats.length).toBeGreaterThanOrEqual(2);
     expect(brief.winningAngles.length).toBe(3);
+  });
+
+  it('normalizes Apify Meta Ad Library items accurately for US commercial ads', () => {
+    const normalized = normalizeApifyMetaAdItems(
+      [
+        {
+          adArchiveID: '1915756822226714',
+          pageName: 'Sugar Spring',
+          isActive: true,
+          startDateFormatted: '2026-12-01T07:00:00.000Z',
+          endDateFormatted: '2026-12-15T08:00:00.000Z',
+          snapshot: {
+            title: 'Special Engraved Gift For Your Husband',
+            ctaText: 'Shop now',
+            displayFormat: 'VIDEO',
+            caption: 'sugarspring.co',
+            linkUrl: 'https://sugarspring.co/products/to-my-husband-gift-set',
+            body: { text: 'Order this sentimental gift set today for your husband!' },
+            videos: [{ videoPreviewImageUrl: 'https://scontent.example.com/preview.jpg' }],
+          },
+        },
+      ],
+      'gift for husband',
+      'US'
+    );
+
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0]!.externalAdId).toBe('1915756822226714');
+    expect(normalized[0]!.advertiserName).toBe('Sugar Spring');
+    expect(normalized[0]!.format).toBe('video');
+    expect(normalized[0]!.landingUrl).toBe('https://sugarspring.co/products/to-my-husband-gift-set');
+    expect(normalized[0]!.creativeMediaUrl).toBe('https://scontent.example.com/preview.jpg');
+    expect(normalized[0]!.status).toBe('observed_active');
+    expect(normalized[0]!.activeDays).toBeGreaterThanOrEqual(10);
   });
 });

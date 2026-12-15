@@ -624,8 +624,8 @@ export async function discoverNicheLandscape(params: {
   const country = (params.country || 'US').toUpperCase();
   const researchLinks = generateNicheResearchLinks(keyword, country);
 
-  // Scan up to 2 primary keywords sequentially (avoids spawning multiple concurrent Chromium processes per request)
-  const scanQueries = allKeywords.slice(0, 2);
+  // When Apify Cloud is active, 1 focused run (16 ads) returns rich commercial ads in ~11s without burning 2x cloud credits
+  const scanQueries = allKeywords.slice(0, params.apifyApiToken ? 1 : 2);
   const [metaResults, searchResult] = await Promise.all([
     (async () => {
       if (params.scanMetaAds === false) return [];
@@ -636,8 +636,9 @@ export async function discoverNicheLandscape(params: {
             query: q,
             platform: 'meta',
             country,
-            limit: scanQueries.length > 1 ? 12 : 18,
+            limit: params.apifyApiToken ? 15 : scanQueries.length > 1 ? 12 : 18,
             metaAccessToken: params.metaAccessToken,
+            apifyApiToken: params.apifyApiToken,
             exactPhrase: matchMode === 'exact',
           })
         );

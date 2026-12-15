@@ -1,5 +1,6 @@
 import { AdPlatform, CreativeFormat, DataMode, ObservationStatus } from '@crh/shared';
 import { generateGoogleTransparencyUrl, generateMetaAdLibraryUrl } from '@crh/connectors';
+import { isSafeExternalUrl } from '@crh/extraction';
 
 export interface DiscoveredAdCandidate {
   externalAdId?: string;
@@ -20,7 +21,12 @@ export interface DiscoveredAdCandidate {
 }
 
 export interface AdDiscoveryResult {
-  source: 'meta_graph_api' | 'playwright_meta_library' | 'playwright_google_transparency' | 'manual_fallback';
+  source:
+    | 'meta_graph_api'
+    | 'apify_meta_library'
+    | 'playwright_meta_library'
+    | 'playwright_google_transparency'
+    | 'manual_fallback';
   blocked: boolean;
   fallbackUrl: string;
   message: string;
@@ -611,22 +617,210 @@ export async function discoverCompetitorAds(params: {
   country?: string;
   limit?: number;
   metaAccessToken?: string | null;
+  apifyApiToken?: string | null;
   exactPhrase?: boolean;
 }): Promise<AdDiscoveryResult> {
   const country = (params.country || 'VN').toUpperCase();
   const limit = Math.min(25, Math.max(1, params.limit || 12));
   const token = params.metaAccessToken || process.env.META_AD_LIBRARY_ACCESS_TOKEN || '';
+  const apifyToken = params.apifyApiToken || process.env.APIFY_API_TOKEN || '';
 
   if (params.platform === 'meta' && token) {
     const graphResult = await discoverViaMetaGraphApi(params.query, country, token, limit);
-    if (!graphResult.blocked || graphResult.candidates.length > 0) {
+    if (!graphResult.blocked && graphResult.candidates.length > 0) {
       return graphResult;
+    }
+    if (!graphResult.blocked && !apifyToken) {
+      return graphResult;
+    }
+  }
+
+  if (params.platform === 'meta' && apifyToken) {
+    const apifyResult = await discoverViaApifyMetaLibrary(params.query, country, apifyToken, limit, {
+      exactPhrase: params.exactPhrase,
+    });
+    if (!apifyResult.blocked || apifyResult.candidates.length > 0) {
+      return apifyResult;
     }
   }
 
   return discoverViaPlaywrightPublicLibrary(params.query, params.platform, country, limit, {
     exactPhrase: params.exactPhrase,
   });
+}
+
+function safeExternalHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  return isSafeExternalUrl(trimmed).safe ? trimmed : undefined;
+}
+
+/**
+ * Pure normalizer for Apify Facebook Ads Library Scraper (`apify/facebook-ads-scraper`
+ * and `curious_coder/facebook-ads-library-scraper`) dataset items.
+ */
+export function normalizeApifyMetaAdItems(
+  rows: any[],
+  query: string,
+  country: string
+): DiscoveredAdCandidate[] {
+  const seen = new Set<string>();
+  const out: DiscoveredAdCandidate[] = [];
+  const fallbackSourceUrl = generateMetaAdLibraryUrl(query, country);
+
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || row.error) continue;
+    const snap = row.snapshot && typeof row.snapshot === 'object' ? row.snapshot : {};
+    const firstCard = Array.isArray(snap.cards) && snap.cards[0] && typeof snap.cards[0] === 'object' ? snap.cards[0] : {};
+
+    const rawId = row.adArchiveID ?? row.adArchiveId ?? row.ad_archive_id ?? row.id;
+    const libId = rawId != null ? String(rawId).replace(/\D/g, '') || undefined : undefined;
+    const advertiserName = cleanAdTextLine(
+      row.pageName || row.page_name || snap.pageName || snap.page_name || query
+    ).slice(0, 120);
+
+    const bodyTextRaw =
+      typeof snap?.body?.text === 'string'
+        ? snap.body.text
+        : typeof snap?.body === 'string'
+          ? snap.body
+          : typeof firstCard?.body === 'string'
+            ? firstCard.body
+            : '';
+    const adCopy = bodyTextRaw
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map((l: string) => cleanAdTextLine(l))
+      .filter((l: string) => l.length >= 3 && !isMetaChromeOrNoise(l))
+      .join('\n')
+      .slice(0, 2000);
+
+    const rawTitle = cleanAdTextLine(snap.title || firstCard.title || snap.linkDescription || snap.link_description || '');
+    const headline = (rawTitle || extractHookFromCopy(adCopy, advertiserName || query)).slice(0, 180);
+
+    let landingCandidate: string | undefined =
+      safeExternalHttpUrl(snap.linkUrl || snap.link_url || firstCard.linkUrl || firstCard.link_url);
+    if (!landingCandidate && typeof snap.caption === 'string' && /^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(snap.caption.trim())) {
+      landingCandidate = safeExternalHttpUrl(`https://${snap.caption.trim()}`);
+    }
+    if (!landingCandidate && adCopy) {
+      const urlInCopy = adCopy.match(/https?:\/\/[^\s)>\]"']+/i);
+      if (urlInCopy) landingCandidate = safeExternalHttpUrl(urlInCopy[0]);
+    }
+
+    if (!advertiserName && !adCopy && !landingCandidate) continue;
+    const dedupeKey = libId || `${advertiserName}::${headline}::${adCopy.slice(0, 60)}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const displayFmt = String(snap.displayFormat || snap.display_format || '').toUpperCase();
+    const hasVideos = Array.isArray(snap.videos) && snap.videos.length > 0;
+    const format =
+      displayFmt === 'CAROUSEL' || (Array.isArray(snap.cards) && snap.cards.length > 1)
+        ? CreativeFormat.CAROUSEL
+        : displayFmt === 'VIDEO' || hasVideos
+          ? CreativeFormat.VIDEO
+          : CreativeFormat.IMAGE;
+
+    const firstVideo = hasVideos && snap.videos[0] ? snap.videos[0] : null;
+    const firstImage = Array.isArray(snap.images) && snap.images[0] ? snap.images[0] : null;
+    const creativeMediaUrl =
+      safeExternalHttpUrl(firstVideo?.videoPreviewImageUrl || firstVideo?.video_preview_image_url) ||
+      safeExternalHttpUrl(firstImage?.resizedImageUrl || firstImage?.resized_image_url || firstImage?.originalImageUrl || firstImage?.original_image_url) ||
+      safeExternalHttpUrl(firstCard?.resizedImageUrl || firstCard?.resized_image_url || firstCard?.originalImageUrl);
+
+    const isActive = row.isActive !== false && row.is_active !== false;
+    const toIso = (formatted: unknown, epochSec: unknown): string | null => {
+      if (typeof formatted === 'string' && formatted.trim()) {
+        const ts = Date.parse(formatted.includes('T') ? formatted : `${formatted} UTC`);
+        if (Number.isFinite(ts)) return new Date(ts).toISOString();
+      }
+      if (typeof epochSec === 'number' && Number.isFinite(epochSec) && epochSec > 946684800) {
+        return new Date(epochSec * 1000).toISOString();
+      }
+      return null;
+    };
+
+    const startIso = toIso(row.startDateFormatted ?? row.start_date_formatted, row.startDate ?? row.start_date);
+    const stopIso = isActive ? null : toIso(row.endDateFormatted ?? row.end_date_formatted, row.endDate ?? row.end_date);
+
+    out.push({
+      externalAdId: libId,
+      platform: AdPlatform.META,
+      advertiserName: advertiserName || query,
+      format,
+      headline: headline || `Ad từ ${advertiserName || query}`,
+      adCopy,
+      hookText: extractHookFromCopy(adCopy, headline),
+      cta: (cleanAdTextLine(snap.ctaText || snap.cta_text || firstCard.ctaText || firstCard.cta_text) || 'Shop Now').slice(0, 60),
+      landingUrl: landingCandidate,
+      sourceUrl: libId ? `https://www.facebook.com/ads/library/?id=${encodeURIComponent(libId)}` : fallbackSourceUrl,
+      creativeMediaUrl,
+      country: country.toUpperCase(),
+      status: isActive ? ObservationStatus.OBSERVED_ACTIVE : ObservationStatus.OBSERVED_INACTIVE,
+      sourceReportedStartAt: startIso,
+      activeDays: computeActiveDays(startIso, stopIso),
+    });
+  }
+
+  return out;
+}
+
+async function discoverViaApifyMetaLibrary(
+  query: string,
+  country: string,
+  apifyToken: string,
+  limit: number,
+  options: { exactPhrase?: boolean } = {}
+): Promise<AdDiscoveryResult> {
+  const targetUrl = generateMetaAdLibraryUrl(query, country, { exactPhrase: options.exactPhrase });
+  try {
+    const res = await fetch(
+      'https://api.apify.com/v2/acts/apify~facebook-ads-scraper/run-sync-get-dataset-items?timeout=32',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apifyToken}`,
+        },
+        signal: AbortSignal.timeout(36000),
+        body: JSON.stringify({
+          startUrls: [{ url: targetUrl }],
+          resultsLimit: Math.min(25, Math.max(1, limit)),
+          activeStatus: 'active',
+        }),
+      }
+    );
+    if (!res.ok) {
+      return {
+        source: 'apify_meta_library',
+        blocked: true,
+        fallbackUrl: targetUrl,
+        message: `Apify Meta Ads trả về HTTP ${res.status}.`,
+        candidates: [],
+      };
+    }
+    const items = await res.json().catch(() => []);
+    const candidates = Array.isArray(items) ? normalizeApifyMetaAdItems(items, query, country) : [];
+    return {
+      source: 'apify_meta_library',
+      blocked: false,
+      fallbackUrl: targetUrl,
+      message: candidates.length
+        ? `Đã quét thành công ${candidates.length} mẫu quảng cáo Meta thương mại (${country}) qua Apify Cloud.`
+        : `Không tìm thấy quảng cáo Meta đang chạy khớp "${query}" tại ${country}.`,
+      candidates,
+    };
+  } catch (err) {
+    return {
+      source: 'apify_meta_library',
+      blocked: true,
+      fallbackUrl: targetUrl,
+      message: `Lỗi kết nối Apify Meta Ads: ${err instanceof Error ? err.message : 'timeout'}.`,
+      candidates: [],
+    };
+  }
 }
 
 export function candidateToAdInput(
