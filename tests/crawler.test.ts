@@ -181,6 +181,30 @@ describe('whole-store crawl (Shopify)', () => {
     expect((await run('store_check', `https://${domain}`)).state).toBe(JobState.SUCCEEDED);
     await dbRepository.setCollectionHosts([]);
   });
+
+  it('automatically steps down Shopify page size (250 -> 50) when limit=250 exceeds max response bytes', async () => {
+    routes[`https://${domain}/`] = { status: 200, body: shopHome() };
+    routes[`https://${domain}/products.json?limit=50&page=1`] = {
+      status: 200,
+      body: catalog([
+        shopifyProduct(101, 'engraved-whiskey-glass-for-husband', '29.99', null),
+        shopifyProduct(102, 'personalized-leather-wallet-husband', '34.99', null),
+      ]),
+    };
+    const origSafeFetch = transport.safeFetch;
+    vi.spyOn(transport, 'safeFetch').mockImplementation(async (url: string, ...rest) => {
+      if (url.includes('limit=250')) {
+        calls.push({ url, at: Date.now() });
+        throw new transport.CollectionError('RESPONSE_TOO_LARGE', 'Nguồn vượt giới hạn 16 MiB.');
+      }
+      return origSafeFetch(url, ...rest);
+    });
+    const result = await run('store_check', `https://${domain}`);
+    expect(result.state).toBe(JobState.SUCCEEDED);
+    expect(calls.some((c) => c.url.includes('limit=250&page=1'))).toBe(true);
+    expect(calls.some((c) => c.url.includes('limit=50&page=1'))).toBe(true);
+    expect(await dbRepository.getProducts(workspaceId)).toHaveLength(2);
+  });
 });
 
 describe('single product crawl', () => {

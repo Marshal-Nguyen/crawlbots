@@ -255,7 +255,14 @@ async function POSTHandler(req: Request) {
       ];
       for (const cand of rCandidates) {
         if (!canFetchPath(cand.path)) continue;
-        const res = await safeFetchWithAllowlist(`${origin}${cand.path}`, 'application/json', allowedBareHosts, 5500);
+        let res = await safeFetchWithAllowlist(`${origin}${cand.path}`, 'application/json', allowedBareHosts, 5500);
+        // Large POD stores exceed 2 MB at limit=250; retry with limit=60 to still capture Top 50 R cleanly
+        if (!res.ok && res.status === 200 && res.text === null && cand.path.includes('limit=250')) {
+          const smallerPath = cand.path.replace('limit=250', 'limit=60');
+          if (canFetchPath(smallerPath)) {
+            res = await safeFetchWithAllowlist(`${origin}${smallerPath}`, 'application/json', allowedBareHosts, 5500);
+          }
+        }
         if (res.error === 'rate_limited') {
           rateLimited = true;
           break;
@@ -285,7 +292,13 @@ async function POSTHandler(req: Request) {
         for (const h of trHandles.filter((x) => x !== matchedRHandle).slice(0, 4)) {
           const path = `/collections/${encodeURIComponent(h)}/products.json?limit=250&page=1`;
           if (!canFetchPath(path)) continue;
-          const res = await safeFetchWithAllowlist(`${origin}${path}`, 'application/json', allowedBareHosts, 5500);
+          let res = await safeFetchWithAllowlist(`${origin}${path}`, 'application/json', allowedBareHosts, 5500);
+          if (!res.ok && res.status === 200 && res.text === null) {
+            const smallerPath = path.replace('limit=250', 'limit=60');
+            if (canFetchPath(smallerPath)) {
+              res = await safeFetchWithAllowlist(`${origin}${smallerPath}`, 'application/json', allowedBareHosts, 5500);
+            }
+          }
           if (res.error === 'rate_limited') {
             rateLimited = true;
             break;

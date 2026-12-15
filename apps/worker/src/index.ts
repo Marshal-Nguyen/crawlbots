@@ -67,6 +67,40 @@ function adaptPace(domain: string, status: number) {
 export const currentDomainGapMs = domainGapMs;
 const storeMaxPages = () => Math.max(1, Math.min(200, Number(process.env.CRH_STORE_CRAWL_MAX_PAGES ?? 40)));
 const SHOPIFY_PAGE_SIZE = 250;
+const SHOPIFY_FALLBACK_PAGE_SIZES = [250, 50, 20, 10] as const;
+
+function smallerShopifyPageSize(current: number): number | null {
+  for (const candidate of SHOPIFY_FALLBACK_PAGE_SIZES) {
+    if (candidate < current) return candidate;
+  }
+  return null;
+}
+
+async function fetchShopifyCollectionAdaptive(
+  origin: string,
+  pathWithoutLimit: string,
+  hosts: string[],
+  startSize: number
+): Promise<{ items: CrawledProductInput[]; rateLimited: boolean }> {
+  const candidateSizes = Array.from(new Set([startSize, 50, 20, 10])).sort((a, b) => b - a);
+  for (const sz of candidateSizes) {
+    const sep = pathWithoutLimit.includes('?') ? '&' : '?';
+    const fullUrl = `${origin}${pathWithoutLimit}${sep}limit=${sz}&page=1`;
+    try {
+      const colProdRes = await politeFetch(fullUrl, hosts, 'application/json');
+      if (colProdRes.status === 429) return { items: [], rateLimited: true };
+      if (colProdRes.status !== 200) return { items: [], rateLimited: false };
+      return { items: parseShopifyProductsJson(JSON.parse(colProdRes.html), origin), rateLimited: false };
+    } catch (err) {
+      if (err instanceof RateLimitedError) return { items: [], rateLimited: true };
+      if (err instanceof CollectionError && err.code === 'RESPONSE_TOO_LARGE') {
+        continue;
+      }
+      return { items: [], rateLimited: false };
+    }
+  }
+  return { items: [], rateLimited: false };
+}
 
 /** Environment list (ops) plus the list admins manage in the dashboard. */
 export async function allowedHosts(): Promise<string[]> {
@@ -293,9 +327,43 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
   }
 
   const items: CrawledProductInput[] = [];
+  const seenItemUrls = new Set<string>();
   let stop: { code: string; message: string } | undefined;
-  for (let page = 1; page <= storeMaxPages(); page++) {
-    const res = await politeFetch(`${origin}/products.json?limit=${SHOPIFY_PAGE_SIZE}&page=${page}`, hosts, 'application/json');
+  let activePageSize: number = SHOPIFY_PAGE_SIZE;
+  const targetMaxProducts = storeMaxProducts();
+  const maxPages = storeMaxPages();
+
+  for (let page = 1; page <= maxPages; page++) {
+    let res: FetchResult;
+    try {
+      res = await politeFetch(`${origin}/products.json?limit=${activePageSize}&page=${page}`, hosts, 'application/json');
+    } catch (err) {
+      if (err instanceof CollectionError && err.code === 'RESPONSE_TOO_LARGE') {
+        const nextSize = smallerShopifyPageSize(activePageSize);
+        if (nextSize !== null) {
+          const prevOffset = (page - 1) * activePageSize;
+          const nextPage = Math.floor(prevOffset / nextSize) + 1;
+          activePageSize = nextSize;
+          if (nextPage > maxPages) {
+            stop = {
+              code: 'PAGE_LIMIT',
+              message: `Đã thu thập nhanh ${items.length.toLocaleString('en-US')} sản phẩm đầu + bảng xếp hạng R/TR của store.`,
+            };
+            break;
+          }
+          page = nextPage - 1; // loop `page++` advances to `nextPage`
+          continue;
+        }
+        if (items.length > 0) {
+          stop = {
+            code: 'RESPONSE_TOO_LARGE',
+            message: `Trang sản phẩm vượt giới hạn dung lượng ở trang ${page}; đã lưu ${items.length.toLocaleString('en-US')} sản phẩm thu được.`,
+          };
+          break;
+        }
+      }
+      throw err;
+    }
     if (res.status !== 200) {
       // Shopify often refuses anonymous /products.json (429 local_rate_limited) while pages stay public.
       if (page === 1 && [403, 404, 429].includes(res.status)) { await queueFromSitemap(job, hosts, domain, origin, { isShopify: true, catalogStatus: res.status }); return; }
@@ -306,9 +374,17 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
     let batch;
     try { batch = parseShopifyProductsJson(JSON.parse(res.html), origin); }
     catch { stop = { code: 'PARSER_UNSUPPORTED', message: `Không đọc được catalog JSON ở trang ${page}; đã lưu phần thu được.` }; break; }
-    items.push(...batch);
-    if (batch.length < SHOPIFY_PAGE_SIZE) break;
-    if (page === storeMaxPages()) stop = { code: 'PAGE_LIMIT', message: `Đã thu thập nhanh ${page} trang đầu + bảng xếp hạng R/TR (store có nhiều hơn ${items.length.toLocaleString('en-US')} sản phẩm).` };
+    for (const item of batch) {
+      if (!seenItemUrls.has(item.url)) {
+        seenItemUrls.add(item.url);
+        items.push(item);
+      }
+    }
+    if (batch.length < activePageSize) break;
+    if (items.length >= targetMaxProducts || page === maxPages) {
+      stop = { code: 'PAGE_LIMIT', message: `Đã thu thập nhanh ${items.length.toLocaleString('en-US')} sản phẩm đầu + bảng xếp hạng R/TR của store.` };
+      break;
+    }
   }
   if (!items.length && !stop) { await partial(job, 'EMPTY_CATALOG', 'Store không có sản phẩm công khai.'); return; }
 
@@ -318,7 +394,7 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
   // and fall back to `?sort_by=best-selling` only if robots.txt allows it. Never fails the catalog crawl.
   // Run best-sellers & trending collection discovery on healthy crawls and PAGE_LIMIT crawls
   // (large POD stores always hit PAGE_LIMIT; only skip on rate-limit/HTTP errors).
-  if ((!stop || stop.code === 'PAGE_LIMIT') && items.length > 0) {
+  if ((!stop || stop.code === 'PAGE_LIMIT' || stop.code === 'RESPONSE_TOO_LARGE') && items.length > 0) {
     const itemByUrl = new Map<string, CrawledProductInput>();
     for (const item of items) itemByUrl.set(item.url, item);
 
@@ -326,15 +402,19 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
     // store's actual best-seller (`R`) and trending/viral/new-arrival (`TR`) collection handles.
     let dynamicBestSellerHandles: string[] = [];
     let dynamicTrendingHandles: string[] = [];
+    let rankPassRateLimited = false;
     try {
       const colRes = await politeFetch(`${origin}/collections.json?limit=250`, hosts, 'application/json');
-      if (colRes.status === 200) {
+      if (colRes.status === 429) {
+        rankPassRateLimited = true;
+      } else if (colRes.status === 200) {
         const parsedCols = parseShopifyCollectionsJson(JSON.parse(colRes.html));
         const picked = pickShopifyRankCollections(parsedCols);
         dynamicBestSellerHandles = picked.bestSellerHandles.slice(0, 4);
         dynamicTrendingHandles = picked.trendingHandles.slice(0, 4);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof RateLimitedError) rankPassRateLimited = true;
       // Optional collection index probe; fall back cleanly to well-known handles below.
     }
 
@@ -342,21 +422,28 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
     const bsHandles = dedupeHandles([...dynamicBestSellerHandles, 'best-sellers', 'best-selling', 'bestsellers', 'top-sellers']);
     const bestSellerEndpoints = [
       ...bsHandles.map((h) => ({
-        url: `${origin}/collections/${encodeURIComponent(h)}/products.json?limit=${SHOPIFY_PAGE_SIZE}&page=1`,
+        path: `/collections/${encodeURIComponent(h)}/products.json`,
         source: `shopify_collection:${h}`,
       })),
       {
-        url: `${origin}/collections/all/products.json?sort_by=best-selling&limit=${SHOPIFY_PAGE_SIZE}&page=1`,
+        path: `/collections/all/products.json?sort_by=best-selling`,
         source: 'shopify_best_selling',
       },
     ];
 
     let matchedBestSellerHandle: string | null = null;
-    for (const candidate of bestSellerEndpoints) {
-      try {
-        const bsRes = await politeFetch(candidate.url, hosts, 'application/json');
-        if (bsRes.status !== 200) continue;
-        const bestSellers = parseShopifyProductsJson(JSON.parse(bsRes.html), origin);
+    if (!rankPassRateLimited) {
+      for (const candidate of bestSellerEndpoints) {
+        const { items: bestSellers, rateLimited } = await fetchShopifyCollectionAdaptive(
+          origin,
+          candidate.path,
+          hosts,
+          activePageSize
+        );
+        if (rateLimited) {
+          rankPassRateLimited = true;
+          break;
+        }
         if (bestSellers.length === 0) continue;
         const handleMatch = candidate.source.startsWith('shopify_collection:')
           ? candidate.source.slice('shopify_collection:'.length)
@@ -383,8 +470,6 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
           }
         });
         break;
-      } catch {
-        // Disallowed by robots.txt, rate-limited, or non-JSON — try next candidate safely.
       }
     }
 
@@ -400,12 +485,15 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
       '2026-trending',
     ]).filter((h) => h !== matchedBestSellerHandle);
 
-    for (const handle of trHandles) {
-      const trUrl = `${origin}/collections/${encodeURIComponent(handle)}/products.json?limit=${SHOPIFY_PAGE_SIZE}&page=1`;
-      try {
-        const trRes = await politeFetch(trUrl, hosts, 'application/json');
-        if (trRes.status !== 200) continue;
-        const trendingItems = parseShopifyProductsJson(JSON.parse(trRes.html), origin);
+    if (!rankPassRateLimited) {
+      for (const handle of trHandles) {
+        const { items: trendingItems, rateLimited } = await fetchShopifyCollectionAdaptive(
+          origin,
+          `/collections/${encodeURIComponent(handle)}/products.json`,
+          hosts,
+          activePageSize
+        );
+        if (rateLimited) break;
         if (trendingItems.length === 0) continue;
         const trSource = `shopify_collection:${handle}`;
         trendingItems.forEach((trItem, idx) => {
@@ -429,8 +517,6 @@ async function crawlStore(job: CollectionJob, hosts: string[], domain: string) {
           }
         });
         break;
-      } catch {
-        // Optional trending collection pass; skip cleanly if absent.
       }
     }
   }
@@ -717,59 +803,52 @@ export async function runScheduledRankPulse(now = Date.now()): Promise<number> {
         let matchedR: string | null = null;
         const rEndpoints = [
           ...bsHandles.slice(0, 4).map((h) => ({
-            url: `${origin}/collections/${encodeURIComponent(h)}/products.json?limit=${SHOPIFY_PAGE_SIZE}&page=1`,
+            path: `/collections/${encodeURIComponent(h)}/products.json`,
             handle: h,
             source: `shopify_collection:${h}`,
           })),
           {
-            url: `${origin}/collections/all/products.json?sort_by=best-selling&limit=${SHOPIFY_PAGE_SIZE}&page=1`,
+            path: `/collections/all/products.json?sort_by=best-selling`,
             handle: 'all:best-selling',
             source: 'shopify_best_selling',
           },
         ];
         for (const ep of rEndpoints) {
-          try {
-            const res = await politeFetch(ep.url, hosts, 'application/json');
-            if (res.status === 429) { rateLimited = true; break; }
-            if (res.status !== 200) continue;
-            const list = parseShopifyProductsJson(JSON.parse(res.html), origin);
-            if (!list.length) continue;
-            matchedR = ep.handle;
-            list.forEach((item, idx) => {
-              try {
-                const u = new URL(item.url);
-                const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
-                const prod = productByPath.get(k);
-                if (prod && !rByPid.has(prod.id)) rByPid.set(prod.id, { rank: idx + 1, source: ep.source });
-              } catch { /* ignore */ }
-            });
-            break;
-          } catch (err) {
-            if (err instanceof RateLimitedError) { rateLimited = true; break; }
-          }
+          const { items: list, rateLimited: rl } = await fetchShopifyCollectionAdaptive(origin, ep.path, hosts, SHOPIFY_PAGE_SIZE);
+          if (rl) { rateLimited = true; break; }
+          if (!list.length) continue;
+          matchedR = ep.handle;
+          list.forEach((item, idx) => {
+            try {
+              const u = new URL(item.url);
+              const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
+              const prod = productByPath.get(k);
+              if (prod && !rByPid.has(prod.id)) rByPid.set(prod.id, { rank: idx + 1, source: ep.source });
+            } catch { /* ignore */ }
+          });
+          break;
         }
         if (rateLimited) continue;
 
         const trByPid = new Map<string, { rank: number; source: string }>();
         for (const h of trHandles.filter((x) => x !== matchedR).slice(0, 4)) {
-          try {
-            const res = await politeFetch(`${origin}/collections/${encodeURIComponent(h)}/products.json?limit=${SHOPIFY_PAGE_SIZE}&page=1`, hosts, 'application/json');
-            if (res.status === 429) { rateLimited = true; break; }
-            if (res.status !== 200) continue;
-            const list = parseShopifyProductsJson(JSON.parse(res.html), origin);
-            if (!list.length) continue;
-            list.forEach((item, idx) => {
-              try {
-                const u = new URL(item.url);
-                const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
-                const prod = productByPath.get(k);
-                if (prod && !trByPid.has(prod.id)) trByPid.set(prod.id, { rank: idx + 1, source: `shopify_collection:${h}` });
-              } catch { /* ignore */ }
-            });
-            break;
-          } catch (err) {
-            if (err instanceof RateLimitedError) { rateLimited = true; break; }
-          }
+          const { items: list, rateLimited: rl } = await fetchShopifyCollectionAdaptive(
+            origin,
+            `/collections/${encodeURIComponent(h)}/products.json`,
+            hosts,
+            SHOPIFY_PAGE_SIZE
+          );
+          if (rl) { rateLimited = true; break; }
+          if (!list.length) continue;
+          list.forEach((item, idx) => {
+            try {
+              const u = new URL(item.url);
+              const k = `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.toLowerCase().replace(/\/+$/, '')}`;
+              const prod = productByPath.get(k);
+              if (prod && !trByPid.has(prod.id)) trByPid.set(prod.id, { rank: idx + 1, source: `shopify_collection:${h}` });
+            } catch { /* ignore */ }
+          });
+          break;
         }
         if (rateLimited) continue;
 

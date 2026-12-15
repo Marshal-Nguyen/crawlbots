@@ -1,5 +1,12 @@
 import { lookup } from 'node:dns/promises';
-import { isPrivateOrInternalIp, isSafeExternalUrl, parseShopifyCollectionsJson, pickShopifyRankCollections } from '@crh/extraction';
+import {
+  extractShopifyCurrency,
+  isPrivateOrInternalIp,
+  isSafeExternalUrl,
+  parseShopifyCollectionsJson,
+  pickShopifyRankCollections,
+} from '@crh/extraction';
+import { getMarketInfo } from '@crh/shared';
 import { generateNicheResearchLinks } from '@crh/connectors';
 import { clusterAdsByVelocity, type AdVelocityCluster } from '@crh/analysis';
 import { discoverCompetitorAds, type DiscoveredAdCandidate } from './ad-library-collector';
@@ -22,6 +29,33 @@ async function isDnsSafePublicHost(hostname: string): Promise<boolean> {
     return records.every((r) => !isPrivateOrInternalIp(r.address));
   } catch {
     return false;
+  }
+}
+
+async function readPrefixText(res: Response, maxBytes = 250_000): Promise<string | null> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const full = await res.text().catch(() => null);
+    return full ? full.slice(0, maxBytes) : null;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(value.subarray(0, remaining));
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } catch {
+    return chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : null;
   }
 }
 
@@ -126,12 +160,19 @@ const EXCLUDED_DOMAINS = new Set([
   'cnn.com',
   'nbcnews.com',
   'cbsnews.com',
+  'blogspot.com',
+  'wordpress.com',
+  'tumblr.com',
+  'wixsite.com',
+  'hitched.co.uk',
+  'lovetoknow.com',
+  'bestlifeonline.com',
 ]);
 
 function isEditorialListicleUrl(rawUrl: string): boolean {
   try {
     const p = new URL(rawUrl).pathname.toLowerCase();
-    if (p.includes('/products/')) return false;
+    if (p.includes('/products/') || p.includes('/collections/')) return false;
     return /\/(?:content|article|articles|blog|blogs|news|story|stories|reviews|roundup|gift-ideas)\//i.test(p);
   } catch {
     return false;
@@ -155,6 +196,8 @@ export interface DiscoveredStoreCandidate {
   relevanceScore: number;
   relevanceLevel: 'high' | 'medium' | 'low';
   matchedTerms: string[];
+  storeCurrency?: string | null;
+  isBaseStoreCurrency?: boolean;
 }
 
 export interface NicheDiscoveryResponse {
@@ -247,10 +290,34 @@ async function searchStoresViaPluggableApi(
   keyword: string,
   country: string,
   keys?: { serperApiKey?: string | null; tavilyApiKey?: string | null }
-): Promise<{ status: 'ok' | 'not_configured' | 'error'; provider: string | null; domains: string[]; message: string }> {
+): Promise<{
+  status: 'ok' | 'not_configured' | 'error';
+  provider: string | null;
+  domains: string[];
+  searchTitlesByDomain: Map<string, string[]>;
+  message: string;
+}> {
   const serperKey = keys?.serperApiKey?.trim() || process.env.SERPER_API_KEY?.trim();
   const tavilyKey = keys?.tavilyApiKey?.trim() || process.env.TAVILY_API_KEY?.trim();
+  const searchTitlesByDomain = new Map<string, string[]>();
   let serperFailureReason: string | null = null;
+
+  const recordHit = (domain: string, title?: string, url?: string) => {
+    const parts: string[] = [];
+    if (title?.trim()) parts.push(title.trim());
+    if (url) {
+      try {
+        const slug = new URL(url).pathname.replace(/[/_-]+/g, ' ').trim();
+        if (slug.length >= 3) parts.push(slug);
+      } catch {
+        // ignore invalid url
+      }
+    }
+    if (parts.length > 0) {
+      const prev = searchTitlesByDomain.get(domain) || [];
+      searchTitlesByDomain.set(domain, [...prev, ...parts].slice(0, 4));
+    }
+  };
 
   if (serperKey) {
     try {
@@ -258,9 +325,9 @@ async function searchStoresViaPluggableApi(
         method: 'POST',
         headers: { 'X-API-KEY': serperKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          q: `"${keyword}" ("/products/" OR "Add to cart")`,
+          q: `${keyword} ("/collections/" OR "/products/" OR "Add to cart")`,
           gl: country.toLowerCase(),
-          num: 10,
+          num: 15,
         }),
         signal: AbortSignal.timeout(10000),
       });
@@ -268,20 +335,26 @@ async function searchStoresViaPluggableApi(
         serperFailureReason = `Serper API trả về HTTP ${res.status}.`;
       } else {
         const data = await res.json();
-        const organic: Array<{ link?: string }> = Array.isArray(data.organic) ? data.organic : [];
-        const domains = Array.from(
-          new Set(
-            organic
-              .filter((o) => !o.link || !isEditorialListicleUrl(o.link))
-              .map((o) => (o.link ? cleanHost(o.link) : null))
-              .filter((d): d is string => !!d)
-          )
-        );
+        const organic: Array<{ link?: string; title?: string }> = Array.isArray(data.organic) ? data.organic : [];
+        const domainList: string[] = [];
+        const seenDom = new Set<string>();
+        for (const o of organic) {
+          if (o.link && isEditorialListicleUrl(o.link)) continue;
+          const dom = o.link ? cleanHost(o.link) : null;
+          if (!dom) continue;
+          recordHit(dom, o.title, o.link);
+          if (!seenDom.has(dom)) {
+            seenDom.add(dom);
+            domainList.push(dom);
+          }
+        }
+        const domains = domainList;
         if (domains.length > 0 || !tavilyKey) {
           return {
             status: 'ok',
             provider: 'serper',
             domains,
+            searchTitlesByDomain,
             message: `Serper tìm thấy ${domains.length} store tiềm năng trong ngách "${keyword}".`,
           };
         }
@@ -296,6 +369,7 @@ async function searchStoresViaPluggableApi(
         status: 'error',
         provider: 'serper',
         domains: [],
+        searchTitlesByDomain,
         message: serperFailureReason,
       };
     }
@@ -319,23 +393,30 @@ async function searchStoresViaPluggableApi(
           status: 'error',
           provider: 'tavily',
           domains: [],
+          searchTitlesByDomain,
           message: serperFailureReason ? `${serperFailureReason} Fallback thất bại: ${tavilyMsg}` : tavilyMsg,
         };
       }
       const data = await res.json();
-      const results: Array<{ url?: string }> = Array.isArray(data.results) ? data.results : [];
-      const domains = Array.from(
-        new Set(
-          results
-            .filter((r) => !r.url || !isEditorialListicleUrl(r.url))
-            .map((r) => (r.url ? cleanHost(r.url) : null))
-            .filter((d): d is string => !!d)
-        )
-      );
+      const results: Array<{ url?: string; title?: string }> = Array.isArray(data.results) ? data.results : [];
+      const domainList: string[] = [];
+      const seenDom = new Set<string>();
+      for (const r of results) {
+        if (r.url && isEditorialListicleUrl(r.url)) continue;
+        const dom = r.url ? cleanHost(r.url) : null;
+        if (!dom) continue;
+        recordHit(dom, r.title, r.url);
+        if (!seenDom.has(dom)) {
+          seenDom.add(dom);
+          domainList.push(dom);
+        }
+      }
+      const domains = domainList;
       return {
         status: 'ok',
         provider: 'tavily',
         domains,
+        searchTitlesByDomain,
         message: serperFailureReason
           ? `Tavily (dự phòng) tìm thấy ${domains.length} store tiềm năng trong ngách "${keyword}".`
           : `Tavily tìm thấy ${domains.length} store tiềm năng trong ngách "${keyword}".`,
@@ -346,19 +427,21 @@ async function searchStoresViaPluggableApi(
         status: 'error',
         provider: 'tavily',
         domains: [],
+        searchTitlesByDomain,
         message: serperFailureReason ? `${serperFailureReason} Fallback thất bại: ${tavilyMsg}` : tavilyMsg,
       };
     }
   }
 
   if (serperFailureReason) {
-    return { status: 'error', provider: 'serper', domains: [], message: serperFailureReason };
+    return { status: 'error', provider: 'serper', domains: [], searchTitlesByDomain, message: serperFailureReason };
   }
 
   return {
     status: 'not_configured',
     provider: null,
     domains: [],
+    searchTitlesByDomain,
     message: 'Chưa cắm key tìm kiếm Google (tùy chọn — có thể dán trực tiếp trong mục Cài đặt & Cắm Tool). Hệ thống vẫn săn đối thủ qua Meta Ad Library, dán URL hàng loạt và link tra cứu đa sàn.',
   };
 }
@@ -567,9 +650,18 @@ export async function probeCandidateStore(
           return null;
         };
 
-        const [bsHandle, trHandle] = await Promise.all([
+        const [bsHandle, trHandle, homeCurrencyInfo] = await Promise.all([
           firstWorkingHandle(bestSellerHandles),
           firstWorkingHandle(trendingHandles),
+          (async (): Promise<{ active: string; isBaseCurrency: boolean } | null> => {
+            const homeHtmlRes = await safeFetch(origin, {
+              signal: AbortSignal.timeout(3500),
+              headers: { Accept: 'text/html', 'User-Agent': 'CommerceResearchHub/1.0' },
+            }).catch(() => null);
+            if (!homeHtmlRes || !homeHtmlRes.ok) return null;
+            const html = await readPrefixText(homeHtmlRes, 220_000);
+            return html ? extractShopifyCurrency(html) : null;
+          })(),
         ]);
         return {
           ...fallback,
@@ -581,6 +673,8 @@ export async function probeCandidateStore(
           trendingHandle: trHandle && trHandle !== bsHandle ? trHandle : null,
           sampleProductCount: products.length,
           sampleTitles: products.map((p) => String(p.title || '').trim()).filter(Boolean).slice(0, 5),
+          storeCurrency: homeCurrencyInfo?.active || null,
+          isBaseStoreCurrency: homeCurrencyInfo?.isBaseCurrency ?? false,
         };
       }
     }
@@ -679,22 +773,31 @@ export async function discoverNicheLandscape(params: {
     const h = cleanHost(raw);
     if (h && !candidatesMap.has(h)) candidatesMap.set(h, { foundVia: 'manual_batch', adCount: 0 });
   }
-  for (const [host, count] of adDomains.entries()) {
+
+  // Balance Meta Ads domains and Web Search category/storefront domains so neither crowds out the other
+  const sortedAdEntries = [...adDomains.entries()].sort((a, b) => b[1] - a[1]);
+  for (const [host, count] of sortedAdEntries.slice(0, 8)) {
     const prev = candidatesMap.get(host);
     if (!prev) candidatesMap.set(host, { foundVia: 'meta_ads', adCount: count });
     else prev.adCount += count;
   }
-  for (const host of searchResult.domains) {
+  for (const host of searchResult.domains.slice(0, 10)) {
     if (!candidatesMap.has(host)) candidatesMap.set(host, { foundVia: 'web_search', adCount: 0 });
+  }
+  for (const [host, count] of sortedAdEntries.slice(8)) {
+    const prev = candidatesMap.get(host);
+    if (!prev) candidatesMap.set(host, { foundVia: 'meta_ads', adCount: count });
+    else prev.adCount += count;
   }
 
   const allEntries = [...candidatesMap.entries()];
   const manualEntries = allEntries.filter(([, meta]) => meta.foundVia === 'manual_batch');
-  const autoEntries = allEntries.filter(([, meta]) => meta.foundVia !== 'manual_batch').slice(0, Math.max(0, 14 - manualEntries.length));
+  const autoEntries = allEntries.filter(([, meta]) => meta.foundVia !== 'manual_batch').slice(0, Math.max(0, 16 - manualEntries.length));
   const toProbe = [...manualEntries, ...autoEntries];
+  const probedDomainSet = new Set(toProbe.map(([d]) => d));
   const adClusters = clusterAdsByVelocity(mergedAds);
 
-  const [probedRaw, trendSignals] = await Promise.all([
+  const [initialProbedRaw, trendSignals] = await Promise.all([
     Promise.all(toProbe.map(([domain, meta]) => probeCandidateStore(domain, meta.foundVia, meta.adCount))),
     params.scanTrendProducts === false
       ? Promise.resolve(null)
@@ -715,13 +818,56 @@ export async function discoverNicheLandscape(params: {
         }),
   ]);
 
+  // Promote verified Shopify D2C domains discovered by Trend Product Hunter into candidate stores
+  // so multi-category D2C stores (e.g. Faithcorner, Printbelle, Geckocustom, GroovyGuyGifts) get crawled too!
+  const d2cMatchedTitlesByDomain = new Map<string, string[]>();
+  const extraD2cDomains: string[] = [];
+  for (const tp of trendSignals?.trendingProducts || []) {
+    if (tp.sourcePlatform !== 'shopify_d2c') continue;
+    const dom = cleanHost(tp.url || tp.domain);
+    if (!dom) continue;
+    const prevTitles = d2cMatchedTitlesByDomain.get(dom) || [];
+    if (tp.title) prevTitles.push(tp.title);
+    d2cMatchedTitlesByDomain.set(dom, prevTitles);
+    if (!probedDomainSet.has(dom) && extraD2cDomains.length < 6) {
+      probedDomainSet.add(dom);
+      extraD2cDomains.push(dom);
+    }
+  }
+
+  const extraProbedRaw =
+    extraD2cDomains.length > 0
+      ? await Promise.all(extraD2cDomains.map((dom) => probeCandidateStore(dom, 'web_search', adDomains.get(dom) || 0)))
+      : [];
+  const probedRaw = [...initialProbedRaw, ...extraProbedRaw];
+
+  const expectedMarketCurrency = getMarketInfo(country)?.defaultCurrency?.toUpperCase() || null;
   const probed = probedRaw.map((st) => {
-    const rel = scoreStoreRelevance(st, allKeywords, adsByHost.get(st.domain) || []);
+    const d2cTitles = d2cMatchedTitlesByDomain.get(st.domain) || [];
+    const searchHitTitles = searchResult.searchTitlesByDomain.get(st.domain) || [];
+    // Include verified on-niche D2C product titles and actual Google collection/product page titles
+    // so multi-category stores (e.g. GroovyGuyGifts) are scored against the actual matched page, not synthetic text.
+    const augmentedSampleTitles = Array.from(
+      new Set([...d2cTitles, ...(st.sampleTitles || []), ...(st.isShopify ? searchHitTitles : [])])
+    );
+    const rel = scoreStoreRelevance(
+      { ...st, sampleTitles: augmentedSampleTitles },
+      allKeywords,
+      adsByHost.get(st.domain) || []
+    );
+    const currencyMismatch =
+      st.foundVia !== 'manual_batch' &&
+      expectedMarketCurrency &&
+      st.isBaseStoreCurrency &&
+      st.storeCurrency &&
+      st.storeCurrency.toUpperCase() !== expectedMarketCurrency;
+
     return {
       ...st,
-      relevanceScore: rel.relevanceScore,
-      relevanceLevel: rel.relevanceLevel,
-      matchedTerms: rel.matchedTerms,
+      sampleTitles: Array.from(new Set([...d2cTitles, ...(st.sampleTitles || [])])).slice(0, 6),
+      relevanceScore: currencyMismatch ? Math.min(15, rel.relevanceScore) : rel.relevanceScore,
+      relevanceLevel: currencyMismatch ? ('low' as const) : rel.relevanceLevel,
+      matchedTerms: currencyMismatch ? [`Khác tiền tệ gốc (${st.storeCurrency})`] : rel.matchedTerms,
     };
   });
 
