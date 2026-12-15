@@ -406,7 +406,7 @@ async function collectBreakoutKeywords(params: {
       u.searchParams.set('geo', params.country);
       u.searchParams.set('data_type', 'RELATED_QUERIES');
       u.searchParams.set('api_key', params.serpApiKey);
-      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(7500) });
+      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(13000) });
       if (res.ok) {
         const data = await res.json().catch(() => null);
         const rising: any[] = Array.isArray(data?.related_queries?.rising) ? data.related_queries.rising : [];
@@ -1055,7 +1055,7 @@ async function collectAmazonAndShoppingProducts(params: {
       u.searchParams.set('amazon_domain', amazonHost);
       u.searchParams.set('k', params.keyword);
       u.searchParams.set('api_key', params.serpApiKey);
-      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(7500) });
+      const res = await fetch(u.toString(), { signal: AbortSignal.timeout(13000) });
       if (res.ok) {
         const data = await res.json().catch(() => null);
         const rows: any[] = Array.isArray(data?.organic_results) ? data.organic_results : [];
